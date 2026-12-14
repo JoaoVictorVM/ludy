@@ -15,7 +15,7 @@ Script descartável que mede, sobre uma lista real de 30 a 50 jogos, quantos tê
 - Docker Compose com backend Go, PostgreSQL e rede interna.
 - Migrações versionadas e acesso ao banco.
 - Bot Go recebendo mensagens por long polling e recusando contas não autorizadas.
-- Pontos de troca para transporte do Telegram, cliente IGDB, provedor de IA e relógio, usados pelos testes.
+- Pontos de troca para o transporte do Telegram e o relógio, usados pelos testes. Os de IGDB e provedor de IA nascem nas etapas 2 e 3, junto com o primeiro código que os usa.
 - Assistente de configuração mínimo: gera o `.env` e valida o token do Telegram e a conta autorizada.
 - Makefile com os alvos básicos de desenvolvimento (WSL2) e CI rodando as mesmas verificações.
 
@@ -23,7 +23,7 @@ Script descartável que mede, sobre uma lista real de 30 a 50 jogos, quantos tê
 
 A partir desta etapa o bot já é usado no dia a dia, sem IA.
 
-- Integração IGDB: busca, ambiguidade, cache e atualização de metadados.
+- Integração IGDB: busca, ambiguidade, cache e atualização de metadados, atrás de um ponto de troca usado pelos testes.
 - Registro manual de jogo e fusão posterior com a IGDB.
 - Biblioteca: acessos (próprio, assinatura, empréstimo), desejos de compra, intenções de jogar e a coleção derivada dos acessos próprios.
 - Jogatinas: estados, marcos, sessões, totais declarados, anotações e notas.
@@ -33,7 +33,7 @@ A partir desta etapa o bot já é usado no dia a dia, sem IA.
 
 ### Etapa 3 — Serviço de IA
 
-- Serviço Python com o harness, provedores OpenAI e Anthropic e o token de execução.
+- Serviço Python com o harness, provedores OpenAI e Anthropic atrás de um ponto de troca usado pelos testes, e o token de execução.
 - Interpretação de mensagens livres usando as mesmas operações de domínio dos comandos.
 - Resumo de operações montado pelo Go em cada resposta.
 - `/config` e preferências (spoilers, plataformas, fuso).
