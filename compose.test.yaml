@@ -1,0 +1,21 @@
+# Disposable PostgreSQL for integration tests. Separate project from the real
+# installation, no volume (data lives in memory) and bound to localhost only:
+# it never holds personal data. Used by `make test-integration`.
+name: ludy-test
+
+services:
+  postgres-test:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ludy_test
+      POSTGRES_PASSWORD: ludy_test
+      POSTGRES_DB: ludy_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ludy_test -d ludy_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

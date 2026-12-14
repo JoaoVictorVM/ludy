@@ -1,0 +1,65 @@
+// Package conversation is the entry point for every Telegram update: it decides
+// whether the update may be served and answers it.
+package conversation
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
+)
+
+// Greeting is the answer to /start.
+const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Ainda estou em construção: em breve você vai poder registrar seus jogos por aqui."
+
+// Sender sends messages to Telegram.
+type Sender interface {
+	Send(ctx context.Context, chatID int64, text string) error
+}
+
+// Handler answers updates from the authorized account and ignores everyone else.
+type Handler struct {
+	authorizedID int64
+	sender       Sender
+	log          *slog.Logger
+}
+
+// NewHandler returns a Handler serving only authorizedID.
+func NewHandler(authorizedID int64, sender Sender, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, sender: sender, log: log}
+}
+
+// Handle processes one update.
+func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
+	if !h.authorized(u) {
+		// Metadata only: the content of strangers' messages is never logged or stored.
+		h.log.Info("ignored update from unauthorized sender", "update_id", u.ID, "sender_id", u.SenderID, "private", u.Private)
+		return nil
+	}
+	if command(u.Text) == "/start" {
+		if err := h.sender.Send(ctx, u.ChatID, Greeting); err != nil {
+			return fmt.Errorf("send greeting: %w", err)
+		}
+	}
+	return nil
+}
+
+// authorized reports whether u comes from the authorized account in a private
+// chat. Messages from groups are ignored even when the authorized account sends
+// them, so the bot never answers where others can read.
+func (h *Handler) authorized(u telegram.Update) bool {
+	return u.Private && u.SenderID == h.authorizedID && u.ChatID == u.SenderID
+}
+
+// command returns the bot command at the start of text, without a "@botname"
+// suffix, or "" when text is not a command.
+func command(text string) string {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return ""
+	}
+	name, _, _ := strings.Cut(fields[0], "@")
+	return strings.ToLower(name)
+}
