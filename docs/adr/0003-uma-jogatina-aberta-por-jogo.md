@@ -1,0 +1,3 @@
+# No máximo uma jogatina aberta por jogo
+
+Cada jogo tem no máximo uma jogatina jogando ou pausada. Isso permite que registros curtos ("joguei 2h de Hades", "zerei ele") sejam atribuídos sem perguntar, que é o comportamento esperado na grande maioria das conversas. O custo é não representar dois saves simultâneos do mesmo jogo: para rejogar, o usuário encerra ou abandona a jogatina anterior, e o bot pergunta qual dos dois quando ela ainda está aberta. A regra também vale para registros retroativos: nota e marco sempre pertencem a uma jogatina, criada com datas desconhecidas quando nenhuma existe.
