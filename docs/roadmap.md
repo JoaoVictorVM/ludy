@@ -1,0 +1,75 @@
+# Roadmap
+
+O escopo de cada versão está no [PRD](prd.md). Decisões tomadas depois dele estão no [glossário](../GLOSSARY.md) e nos [ADRs](adr/); quando divergem do PRD, valem elas.
+
+## v1.0 — MVP completo
+
+A v1.0 é construída em sete etapas. As etapas definem a ordem de construção, não um recorte de escopo: a v1.0 só está pronta com todas concluídas e com os critérios da seção 19 do PRD atendidos. Cada etapa vira uma spec própria, que por sua vez é dividida em tickets.
+
+### Antes da etapa 2 — cobertura da IGDB
+
+Script descartável que mede, sobre uma lista real de 30 a 50 jogos, quantos têm estimativa de duração, capa e gêneros na IGDB, e quantos títulos geram ambiguidade. O resultado orienta o modelo de recomendação por duração (etapa 4).
+
+### Etapa 1 — Esqueleto
+
+- Docker Compose com backend Go, PostgreSQL e rede interna.
+- Migrações versionadas e acesso ao banco.
+- Bot Go recebendo mensagens por long polling e recusando contas não autorizadas.
+- Pontos de troca para transporte do Telegram, cliente IGDB, provedor de IA e relógio, usados pelos testes.
+- Assistente de configuração mínimo: gera o `.env` e valida o token do Telegram e a conta autorizada.
+- Makefile com os alvos básicos de desenvolvimento (WSL2) e CI rodando as mesmas verificações.
+
+### Etapa 2 — Biblioteca e jogatinas por comandos
+
+A partir desta etapa o bot já é usado no dia a dia, sem IA.
+
+- Integração IGDB: busca, ambiguidade, cache e atualização de metadados.
+- Registro manual de jogo e fusão posterior com a IGDB.
+- Biblioteca: acessos (próprio, assinatura, empréstimo), desejos de compra, intenções de jogar e a coleção derivada dos acessos próprios.
+- Jogatinas: estados, marcos, sessões, totais declarados, anotações e notas.
+- `/registrar`, `/jogos`, `/estatisticas` e `/ajuda`.
+- Ações pendentes e aprovação para exclusões e fusões, reversão, expiração de 24h.
+- Fila de trabalhos e outbox no PostgreSQL.
+
+### Etapa 3 — Serviço de IA
+
+- Serviço Python com o harness, provedores OpenAI e Anthropic e o token de execução.
+- Interpretação de mensagens livres usando as mesmas operações de domínio dos comandos.
+- Resumo de operações montado pelo Go em cada resposta.
+- `/config` e preferências (spoilers, plataformas, fuso).
+- Mensagens de contexto, política de memória e retenção.
+- OpenTelemetry básico correlacionando Go e Python.
+- Primeiras evals, a partir dos casos mínimos do PRD.
+
+### Etapa 4 — Recomendações e sorteios
+
+- Filtros determinísticos e sorteios no Go.
+- Recomendações explicadas pela IA, com estimativas de duração e fonte.
+- `/recomendar`.
+
+### Etapa 5 — Reviews
+
+- Review por jogatina com versões, entrevista guiada, complemento, organização e correção.
+- Aprovação antes de tornar atual uma versão proposta pela IA.
+- Comparações entre versões e entre jogatinas.
+- `/review`.
+
+### Etapa 6 — Instruções, dados e instalação
+
+- Instruções personalizadas e `/regras`.
+- Exportação (JSON versionado e reviews em Markdown), backup e restauração testada.
+- Assistente de configuração completo, validando IGDB e provedor de IA.
+
+### Etapa 7 — Observabilidade e release
+
+- Langfuse opcional e configuração de observabilidade separada.
+- Evals completas para os modelos suportados e métricas medidas publicadas.
+- Documentação final, imagens publicadas e release `v1.0.0`.
+
+## v1.1 — Preços
+
+Comparação de preços, acompanhamento de promoções e alertas de queda de preço. Fontes, lojas, regiões, frequência e regras dos alertas serão definidas depois.
+
+## v1.2 — Voz
+
+Mensagens de voz transcritas e interpretadas pelo mesmo fluxo das mensagens de texto, como recurso opcional. A direção já discutida está na seção 2.3 do PRD.
