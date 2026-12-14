@@ -6,6 +6,16 @@ O escopo de cada versão está no [PRD](prd.md). Decisões tomadas depois dele e
 
 A v1.0 é construída em sete etapas. As etapas definem a ordem de construção, não um recorte de escopo: a v1.0 só está pronta com todas concluídas e com os critérios da seção 19 do PRD atendidos. Cada etapa vira uma spec própria, que por sua vez é dividida em tickets.
 
+### Antes da etapa 2 — verificações pendentes do ambiente
+
+O Docker do ambiente de desenvolvimento falhou durante o ticket #2, que foi concluído sem estas verificações. Elas precisam ser feitas antes de começar a etapa 2:
+
+- [ ] Docker Desktop estável na máquina de desenvolvimento.
+- [ ] Imagem do backend construída com sucesso (`make dev`).
+- [ ] Bot subindo pelo Compose com um `.env` real e respondendo a `/start` no Telegram; outra conta ignorada.
+- [ ] Ambiente WSL2 com uma distribuição Linux instalada (hoje só existe a distribuição interna do Docker Desktop), conforme a decisão de desenvolver em WSL2.
+- [ ] `golangci-lint` numa versão compilada com Go 1.27 ou superior (a instalada não analisa o módulo, que usa Go 1.27); necessário para o ticket #9.
+
 ### Antes da etapa 2 — cobertura da IGDB
 
 Script descartável que mede, sobre uma lista real de 30 a 50 jogos, quantos têm estimativa de duração, capa e gêneros na IGDB, e quantos títulos geram ambiguidade. O resultado orienta o modelo de recomendação por duração (etapa 4).
