@@ -1,0 +1,44 @@
+name: ludy
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ludy
+      POSTGRES_DB: ludy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ludy -d ludy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build:
+      context: ./backend
+    image: ludy-backend:dev
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN in .env}
+      LUDY_AUTHORIZED_TELEGRAM_ID: ${LUDY_AUTHORIZED_TELEGRAM_ID:?set LUDY_AUTHORIZED_TELEGRAM_ID in .env}
+      LUDY_TIMEZONE: ${LUDY_TIMEZONE:-America/Sao_Paulo}
+      LUDY_DATABASE_URL: postgres://ludy:${POSTGRES_PASSWORD}@postgres:5432/ludy?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # internal reaches the database; egress reaches the Telegram API. No ports
+    # are published, so nothing outside the machine can connect in.
+    networks: [internal, egress]
+
+volumes:
+  pgdata:
+
+networks:
+  # No route outside the host: only the bot and the database talk here.
+  internal:
+    internal: true
+  egress:
