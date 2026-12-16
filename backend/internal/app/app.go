@@ -43,7 +43,7 @@ func (a *App) Run(ctx context.Context) error {
 	if err := a.registerAuthorizedUser(ctx); err != nil {
 		return err
 	}
-	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.transport, a.log)
+	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, a.transport, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
 

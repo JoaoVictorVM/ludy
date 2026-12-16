@@ -8,6 +8,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ProcessedUpdate struct {
+	UpdateID   int64
+	ReceivedAt pgtype.Timestamptz
+}
+
 type User struct {
 	ID             int64
 	TelegramUserID int64

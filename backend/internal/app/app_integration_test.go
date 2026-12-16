@@ -45,6 +45,9 @@ func TestUnauthorizedAccountIsIgnored(t *testing.T) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("unauthorized account was stored (err = %v)", err)
 	}
+	if processed := processedUpdates(t, bot); len(processed) != 0 {
+		t.Errorf("updates from an unauthorized account were recorded: %v", processed)
+	}
 }
 
 func TestAuthorizedAccountIsIgnoredInGroupChats(t *testing.T) {
@@ -111,4 +114,59 @@ func TestAuthorizedAccountIsPointedToHelpWhenNotUnderstood(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRepeatedUpdateIsProcessedOnce(t *testing.T) {
+	bot := apptest.Start(t)
+	firstReceived := bot.Clock.Now()
+
+	bot.Send(t, apptest.PrivateMessage(7, apptest.AuthorizedID, "/ajuda"))
+	bot.Clock.Advance(time.Minute)
+	bot.Send(t, apptest.PrivateMessage(7, apptest.AuthorizedID, "/ajuda"))
+
+	if sent := bot.Sent(); len(sent) != 1 {
+		t.Errorf("sent %d messages, want 1: %+v", len(sent), sent)
+	}
+	processed := processedUpdates(t, bot)
+	if len(processed) != 1 || !processed[7].Equal(firstReceived) {
+		t.Errorf("processed updates = %v, want only update 7 received at %v", processed, firstReceived)
+	}
+}
+
+func TestUpdatesAreProcessedInTheOrderReceived(t *testing.T) {
+	bot := apptest.Start(t)
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+	bot.Send(t, apptest.PrivateMessage(3, apptest.AuthorizedID, "oi"))
+
+	sent := bot.Sent()
+	want := []string{"Comandos disponíveis", "Eu sou o Ludy", "não entendo"}
+	if len(sent) != len(want) {
+		t.Fatalf("sent %d messages, want %d: %+v", len(sent), len(want), sent)
+	}
+	for i, text := range want {
+		if !strings.Contains(sent[i].Text, text) {
+			t.Errorf("reply %d = %q, want it to contain %q", i+1, sent[i].Text, text)
+		}
+	}
+}
+
+// processedUpdates returns when each recorded update was received, by update ID.
+func processedUpdates(t *testing.T, bot *apptest.Bot) map[int64]time.Time {
+	t.Helper()
+	rows, err := bot.Pool.Query(context.Background(), "SELECT update_id, received_at FROM processed_updates")
+	if err != nil {
+		t.Fatalf("query processed updates: %v", err)
+	}
+	processed := map[int64]time.Time{}
+	var id int64
+	var receivedAt time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&id, &receivedAt}, func() error {
+		processed[id] = receivedAt
+		return nil
+	}); err != nil {
+		t.Fatalf("read processed updates: %v", err)
+	}
+	return processed
 }
