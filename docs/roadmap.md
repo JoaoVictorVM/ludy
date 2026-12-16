@@ -13,7 +13,8 @@ O Docker do ambiente de desenvolvimento falhou durante o ticket #2, que foi conc
 - [x] Docker Desktop estável na máquina de desenvolvimento.
 - [x] Imagem do backend construída com sucesso.
 - [x] Testes de integração passando contra o Postgres de teste do Compose.
-- [ ] Bot subindo pelo Compose com um `.env` real e respondendo a `/start` no Telegram; outra conta ignorada.
+- [x] Bot subindo pelo Compose com um `.env` real e respondendo a `/start` no Telegram.
+- [ ] Outra conta ignorada no Telegram real (por enquanto coberto só pelo teste de integração, por falta de uma segunda conta). Não bloqueia a etapa 2.
 - [ ] Ambiente WSL2 com uma distribuição Linux instalada (hoje só existe a distribuição interna do Docker Desktop), conforme a decisão de desenvolver em WSL2. O `Makefile` usa sintaxe de shell POSIX e não funciona pelo `make` nativo do Windows, que executa as receitas no `cmd.exe`.
 - [ ] `golangci-lint` numa versão compilada com Go 1.27 ou superior (a instalada não analisa o módulo, que usa Go 1.27); necessário para o ticket #9.
 
