@@ -14,6 +14,12 @@ import (
 // Greeting is the answer to /start.
 const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Ainda estou em construção: em breve você vai poder registrar seus jogos por aqui."
 
+// Help is the answer to /ajuda.
+const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/ajuda - mostra esta lista"
+
+// NotUnderstood is the answer to free text and unknown commands.
+const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
+
 // Sender sends messages to Telegram.
 type Sender interface {
 	Send(ctx context.Context, chatID int64, text string) error
@@ -38,10 +44,17 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		h.log.Info("ignored update from unauthorized sender", "update_id", u.ID, "sender_id", u.SenderID, "private", u.Private)
 		return nil
 	}
-	if command(u.Text) == "/start" {
-		if err := h.sender.Send(ctx, u.ChatID, Greeting); err != nil {
-			return fmt.Errorf("send greeting: %w", err)
-		}
+	var reply string
+	switch command(u.Text) {
+	case "/start":
+		reply = Greeting
+	case "/ajuda":
+		reply = Help
+	default:
+		reply = NotUnderstood
+	}
+	if err := h.sender.Send(ctx, u.ChatID, reply); err != nil {
+		return fmt.Errorf("send reply: %w", err)
 	}
 	return nil
 }

@@ -73,3 +73,42 @@ func TestAuthorizedAccountReceivesGreetingOnStart(t *testing.T) {
 		t.Errorf("greeting %q does not introduce Ludy", sent[0].Text)
 	}
 }
+
+func TestAuthorizedAccountReceivesCommandListOnHelp(t *testing.T) {
+	bot := apptest.Start(t)
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+
+	sent := bot.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d messages, want 1: %+v", len(sent), sent)
+	}
+	for _, command := range []string{"/start", "/ajuda"} {
+		if !strings.Contains(sent[0].Text, command) {
+			t.Errorf("help %q does not list %s", sent[0].Text, command)
+		}
+	}
+}
+
+func TestAuthorizedAccountIsPointedToHelpWhenNotUnderstood(t *testing.T) {
+	for name, text := range map[string]string{
+		"free text":       "joguei duas horas de Hades hoje",
+		"unknown command": "/jogos",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bot := apptest.Start(t)
+
+			bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, text))
+
+			sent := bot.Sent()
+			if len(sent) != 1 {
+				t.Fatalf("sent %d messages, want 1: %+v", len(sent), sent)
+			}
+			for _, want := range []string{"não entendo", "/ajuda"} {
+				if !strings.Contains(sent[0].Text, want) {
+					t.Errorf("notice %q does not contain %q", sent[0].Text, want)
+				}
+			}
+		})
+	}
+}
