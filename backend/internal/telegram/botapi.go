@@ -18,6 +18,8 @@ type BotAPI struct {
 	bot      *bot.Bot
 	username string
 	log      *slog.Logger
+	// onConflict is called when another program is receiving the same updates.
+	onConflict func()
 
 	mu      sync.Mutex
 	handler Handler
@@ -51,6 +53,9 @@ func NewBotAPIAt(ctx context.Context, serverURL, token string, log *slog.Logger)
 		bot.WithSkipGetMe(), // checked below, with retries
 		bot.WithErrorsHandler(func(err error) {
 			log.Warn("telegram polling error", "error", err)
+			if t.onConflict != nil && errors.Is(err, bot.ErrorConflict) {
+				t.onConflict()
+			}
 		}),
 	)
 	if err != nil {
@@ -71,6 +76,11 @@ func NewBotAPIAt(ctx context.Context, serverURL, token string, log *slog.Logger)
 
 // Username returns the bot's username, without "@".
 func (t *BotAPI) Username() string { return t.username }
+
+// OnConflict makes Run call f whenever Telegram refuses to deliver updates
+// because another program is receiving them. Set it before calling Run, which
+// keeps trying.
+func (t *BotAPI) OnConflict(f func()) { t.onConflict = f }
 
 // Run delivers updates to h until ctx is canceled.
 func (t *BotAPI) Run(ctx context.Context, h Handler) error {
