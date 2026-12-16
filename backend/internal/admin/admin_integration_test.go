@@ -18,7 +18,7 @@ func TestMigrationsAreAppliedOnceAndTheirStateIsShown(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		var out strings.Builder
-		if err := admin.Run(context.Background(), args, func(name string) string { return env[name] }, &out); err != nil {
+		if err := admin.Run(context.Background(), args, func(name string) string { return env[name] }, strings.NewReader(""), &out); err != nil {
 			t.Fatalf("admin %v: %v", args, err)
 		}
 		return out.String()

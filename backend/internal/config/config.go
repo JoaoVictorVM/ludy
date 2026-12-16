@@ -21,6 +21,10 @@ const DefaultTimezone = "America/Sao_Paulo"
 // URL and surface the token in an error.
 var tokenFormat = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
+// ValidTelegramToken reports whether token has the shape of a bot token. Only
+// Telegram knows whether it works.
+func ValidTelegramToken(token string) bool { return tokenFormat.MatchString(token) }
+
 // Config holds the bot's settings.
 type Config struct {
 	TelegramToken        string
@@ -55,7 +59,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if _, err := time.LoadLocation(cfg.Timezone); err != nil || cfg.Timezone == "Local" {
 		errs = append(errs, errors.New("LUDY_TIMEZONE must be an IANA time zone, such as "+DefaultTimezone))
 	}
-	if cfg.TelegramToken != "" && !tokenFormat.MatchString(cfg.TelegramToken) {
+	if cfg.TelegramToken != "" && !ValidTelegramToken(cfg.TelegramToken) {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN is not a valid bot token; copy it again from @BotFather"))
 	}
 	if raw := required("LUDY_AUTHORIZED_TELEGRAM_ID"); raw != "" {

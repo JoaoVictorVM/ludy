@@ -13,18 +13,32 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/config"
+	"github.com/JoaoVictorVM/ludy/backend/internal/setup"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage"
+	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
 const usage = `usage: ludy-admin <command>
 
 commands:
+  setup           create the .env file by answering a few questions
   migrate up      apply the pending database migrations and show their state
   migrate status  show which database migrations are applied`
 
-// Run executes the command in args, writing its result to out.
-func Run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
+// Run executes the command in args, writing its result to out. Commands that ask
+// questions read the answers from in.
+func Run(ctx context.Context, args []string, getenv func(string) string, in io.Reader, out io.Writer) error {
 	command := strings.Join(args, " ")
+	if command == "setup" {
+		return setup.Run(ctx, setup.Config{
+			In:             in,
+			Out:            out,
+			EnvFile:        ".env",
+			TelegramURL:    telegram.ServerURL,
+			ConnectTimeout: 30 * time.Second,
+			MessageTimeout: 2 * time.Minute,
+		})
+	}
 	if command != "migrate up" && command != "migrate status" {
 		return errors.New(usage)
 	}
