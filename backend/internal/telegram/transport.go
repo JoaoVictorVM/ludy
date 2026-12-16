@@ -12,6 +12,11 @@ type Update struct {
 	ChatID int64
 	// SenderID identifies the Telegram account that sent the message.
 	SenderID int64
+	// SenderUsername is the sender's unique username, without "@"; may be empty.
+	SenderUsername string
+	// SenderName is the name the sender chose. It is not unique and can hold any
+	// character.
+	SenderName string
 	// Private reports whether the message came from a one-to-one chat with the bot.
 	Private bool
 	// Text is the message text; empty for non-text messages.

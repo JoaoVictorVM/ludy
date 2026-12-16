@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/go-telegram/bot"
 )
 
 const (
@@ -63,7 +61,7 @@ func connect(t *testing.T, responses map[string][]string) (*BotAPI, *fakeAPI, er
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	b, err := newBotAPI(ctx, "1:secret", slog.New(slog.NewTextHandler(io.Discard, nil)), bot.WithServerURL(server.URL))
+	b, err := NewBotAPIAt(ctx, server.URL, "1:secret", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return b, api, err
 }
 

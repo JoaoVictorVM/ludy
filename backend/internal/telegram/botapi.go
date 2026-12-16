@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,12 +15,16 @@ import (
 
 // BotAPI is the real Transport: long polling against the Telegram Bot API.
 type BotAPI struct {
-	bot *bot.Bot
-	log *slog.Logger
+	bot      *bot.Bot
+	username string
+	log      *slog.Logger
 
 	mu      sync.Mutex
 	handler Handler
 }
+
+// ServerURL is the address of the official Bot API server.
+const ServerURL = "https://api.telegram.org"
 
 // shutdownGrace is how long the update in progress may take to finish after a
 // stop signal. It stays below the 10 seconds Docker waits before killing.
@@ -28,12 +33,14 @@ const shutdownGrace = 8 * time.Second
 // NewBotAPI connects to Telegram with token and checks that the token is valid,
 // retrying temporary failures until ctx is done.
 func NewBotAPI(ctx context.Context, token string, log *slog.Logger) (*BotAPI, error) {
-	return newBotAPI(ctx, token, log)
+	return NewBotAPIAt(ctx, ServerURL, token, log)
 }
 
-func newBotAPI(ctx context.Context, token string, log *slog.Logger, extra ...bot.Option) (*BotAPI, error) {
+// NewBotAPIAt is NewBotAPI against another server that speaks the Bot API.
+func NewBotAPIAt(ctx context.Context, serverURL, token string, log *slog.Logger) (*BotAPI, error) {
 	t := &BotAPI{log: log}
-	b, err := bot.New(token, append([]bot.Option{
+	b, err := bot.New(token,
+		bot.WithServerURL(serverURL),
 		bot.WithDefaultHandler(t.dispatch),
 		// One worker and synchronous handlers: updates are handled one at a
 		// time, in the order Telegram sent them.
@@ -45,12 +52,15 @@ func newBotAPI(ctx context.Context, token string, log *slog.Logger, extra ...bot
 		bot.WithErrorsHandler(func(err error) {
 			log.Warn("telegram polling error", "error", err)
 		}),
-	}, extra...)...)
+	)
 	if err != nil {
 		return nil, fmt.Errorf("connect to telegram: %w", err)
 	}
 	if err := Retry(ctx, log, func(ctx context.Context) error {
-		_, err := b.GetMe(ctx)
+		me, err := b.GetMe(ctx)
+		if err == nil {
+			t.username = me.Username
+		}
 		return markRejected(err)
 	}); err != nil {
 		return nil, fmt.Errorf("connect to telegram: %w", err)
@@ -58,6 +68,9 @@ func newBotAPI(ctx context.Context, token string, log *slog.Logger, extra ...bot
 	t.bot = b
 	return t, nil
 }
+
+// Username returns the bot's username, without "@".
+func (t *BotAPI) Username() string { return t.username }
 
 // Run delivers updates to h until ctx is canceled.
 func (t *BotAPI) Run(ctx context.Context, h Handler) error {
@@ -108,10 +121,12 @@ func fromModel(raw *models.Update) (Update, bool) {
 	}
 	m := raw.Message
 	return Update{
-		ID:       raw.ID,
-		ChatID:   m.Chat.ID,
-		SenderID: m.From.ID,
-		Private:  m.Chat.Type == models.ChatTypePrivate,
-		Text:     m.Text,
+		ID:             raw.ID,
+		ChatID:         m.Chat.ID,
+		SenderID:       m.From.ID,
+		SenderUsername: m.From.Username,
+		SenderName:     strings.TrimSpace(m.From.FirstName + " " + m.From.LastName),
+		Private:        m.Chat.Type == models.ChatTypePrivate,
+		Text:           m.Text,
 	}, true
 }
