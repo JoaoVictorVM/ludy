@@ -1,0 +1,21 @@
+# Setup assistant: asks a few questions and writes .env. Separate from
+# compose.yaml, which cannot be used before .env exists.
+# docker compose -f compose.setup.yaml run --build --rm admin setup
+name: ludy-setup
+
+services:
+  admin:
+    build:
+      context: ./backend
+    image: ludy-backend:dev
+    entrypoint: ["/ludy-admin"]
+    # Root with only what it takes to create .env in the installer's directory
+    # and hand it over to that directory's owner.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    working_dir: /ludy
+    volumes:
+      - .:/ludy
+    # Only reaches out to the Telegram API; needs no network of its own.
+    network_mode: bridge
