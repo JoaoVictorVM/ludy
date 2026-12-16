@@ -8,6 +8,12 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
+	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
@@ -28,35 +34,66 @@ type Sender interface {
 // Handler answers updates from the authorized account and ignores everyone else.
 type Handler struct {
 	authorizedID int64
+	pool         *pgxpool.Pool
 	sender       Sender
+	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, sender Sender, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, sender: sender, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, sender Sender, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, sender: sender, clock: c, log: log}
 }
 
-// Handle processes one update.
+// Handle processes one update, at most once: an update Telegram delivers again
+// is discarded.
 func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 	if !h.authorized(u) {
 		// Metadata only: the content of strangers' messages is never logged or stored.
 		h.log.Info("ignored update from unauthorized sender", "update_id", u.ID, "sender_id", u.SenderID, "private", u.Private)
 		return nil
 	}
+
 	var reply string
-	switch command(u.Text) {
-	case "/start":
-		reply = Greeting
-	case "/ajuda":
-		reply = Help
-	default:
-		reply = NotUnderstood
+	// Everything an update writes goes in this transaction, so that an update
+	// is recorded as processed if and only if its effects are stored.
+	err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		recorded, err := db.New(tx).RecordProcessedUpdate(ctx, db.RecordProcessedUpdateParams{
+			UpdateID:   u.ID,
+			ReceivedAt: pgtype.Timestamptz{Time: h.clock.Now(), Valid: true},
+		})
+		if err != nil || recorded == 0 {
+			return err
+		}
+		reply = answer(u.Text)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("process update: %w", err)
 	}
+	if reply == "" {
+		h.log.Info("discarded repeated update", "update_id", u.ID)
+		return nil
+	}
+
+	// Sent after the commit: a failed send loses the reply but never repeats
+	// the processing.
 	if err := h.sender.Send(ctx, u.ChatID, reply); err != nil {
 		return fmt.Errorf("send reply: %w", err)
 	}
 	return nil
+}
+
+// answer returns the reply to a message from the authorized account.
+func answer(text string) string {
+	switch command(text) {
+	case "/start":
+		return Greeting
+	case "/ajuda":
+		return Help
+	default:
+		return NotUnderstood
+	}
 }
 
 // authorized reports whether u comes from the authorized account in a private
