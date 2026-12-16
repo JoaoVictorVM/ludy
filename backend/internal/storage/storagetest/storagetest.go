@@ -25,6 +25,16 @@ const EnvAdminURL = "LUDY_TEST_DATABASE_URL"
 // dropped when the test ends.
 func New(t testing.TB) *pgxpool.Pool {
 	t.Helper()
+	pool := NewEmpty(t)
+	if err := storage.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+	return pool
+}
+
+// NewEmpty is New without the migrations applied.
+func NewEmpty(t testing.TB) *pgxpool.Pool {
+	t.Helper()
 	adminURL := os.Getenv(EnvAdminURL)
 	if adminURL == "" {
 		t.Fatalf("%s is not set; run integration tests with `make test-integration`", EnvAdminURL)
@@ -56,10 +66,6 @@ func New(t testing.TB) *pgxpool.Pool {
 		t.Fatalf("open test database: %v", err)
 	}
 	t.Cleanup(pool.Close)
-
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatalf("migrate test database: %v", err)
-	}
 	return pool
 }
 

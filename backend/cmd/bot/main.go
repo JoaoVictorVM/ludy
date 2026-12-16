@@ -18,15 +18,23 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(log); err != nil {
+	// Being told to stop, even while still starting, is not a failure.
+	if err := run(log); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("bot stopped", "error", err)
 		os.Exit(1)
 	}
+	log.Info("bot stopped")
 }
 
 func run(log *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signaled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// NotifyContext cancels with the signal as the cause, which network calls
+	// return instead of context.Canceled. A plain cancellation is recognized by
+	// the code that tells stopping from failing.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	context.AfterFunc(signaled, cancel)
 
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -43,7 +51,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	transport, err := telegram.NewBotAPI(cfg.TelegramToken, log)
+	transport, err := telegram.NewBotAPI(ctx, cfg.TelegramToken, log)
 	if err != nil {
 		return err
 	}
@@ -53,9 +61,5 @@ func run(log *slog.Logger) error {
 		AuthorizedTelegramID: cfg.AuthorizedTelegramID,
 		Timezone:             cfg.Timezone,
 	}, pool, transport, clock.Real{}, log)
-	if err := a.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		return err
-	}
-	log.Info("bot stopped")
-	return nil
+	return a.Run(ctx)
 }

@@ -173,6 +173,33 @@ func TestUpdatesAreProcessedInTheOrderReceived(t *testing.T) {
 	}
 }
 
+func TestReplyIsRetriedWhenTelegramFailsTemporarily(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Telegram.FailSends(errors.New("connection reset"), errors.New("bad gateway"))
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+
+	if sent := bot.Sent(); len(sent) != 1 {
+		t.Errorf("sent %d messages, want 1: %+v", len(sent), sent)
+	}
+}
+
+func TestRejectedReplyIsNotRetriedAndDoesNotStopTheBot(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Telegram.FailSends(telegram.ErrRejected)
+
+	err := bot.Telegram.Deliver(context.Background(), apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+	if !errors.Is(err, telegram.ErrRejected) {
+		t.Errorf("error = %v, want the rejection", err)
+	}
+	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+
+	sent := bot.Sent()
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "Eu sou o Ludy") {
+		t.Errorf("sent %+v, want only the reply to the second message", sent)
+	}
+}
+
 // processedUpdates returns when each recorded update was received, by update ID.
 func processedUpdates(t *testing.T, bot *apptest.Bot) map[int64]time.Time {
 	t.Helper()

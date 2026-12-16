@@ -3,10 +3,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ludy-bot ./cmd/bot
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ludy-bot ./cmd/bot \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ludy-admin ./cmd/admin
 
 # distroless/static ships CA certificates and time zone data, and runs as a
 # non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/ludy-bot /ludy-bot
+COPY --from=build /out/ludy-bot /out/ludy-admin /
 ENTRYPOINT ["/ludy-bot"]

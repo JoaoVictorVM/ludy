@@ -41,9 +41,11 @@ func Load(getenv func(string) string) (Config, error) {
 		return v
 	}
 
+	databaseURL, err := LoadDatabaseURL(getenv)
+	errs = append(errs, err)
 	cfg := Config{
 		TelegramToken: required("TELEGRAM_BOT_TOKEN"),
-		DatabaseURL:   required("LUDY_DATABASE_URL"),
+		DatabaseURL:   databaseURL,
 		Timezone:      strings.TrimSpace(getenv("LUDY_TIMEZONE")),
 	}
 	if cfg.Timezone == "" {
@@ -56,9 +58,6 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.TelegramToken != "" && !tokenFormat.MatchString(cfg.TelegramToken) {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN is not a valid bot token; copy it again from @BotFather"))
 	}
-	if cfg.DatabaseURL != "" && !validDatabaseURL(cfg.DatabaseURL) {
-		errs = append(errs, errors.New("LUDY_DATABASE_URL is not a valid PostgreSQL URL; if it is built from POSTGRES_PASSWORD, use only letters and digits in the password"))
-	}
 	if raw := required("LUDY_AUTHORIZED_TELEGRAM_ID"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
@@ -67,6 +66,19 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.AuthorizedTelegramID = id
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// LoadDatabaseURL reads only the database URL, for commands that need no other
+// setting. Its errors follow the same rules as Load's.
+func LoadDatabaseURL(getenv func(string) string) (string, error) {
+	v := strings.TrimSpace(getenv("LUDY_DATABASE_URL"))
+	if v == "" {
+		return "", errors.New("LUDY_DATABASE_URL is required")
+	}
+	if !validDatabaseURL(v) {
+		return "", errors.New("LUDY_DATABASE_URL is not a valid PostgreSQL URL; if it is built from POSTGRES_PASSWORD, use only letters and digits in the password")
+	}
+	return v, nil
 }
 
 // validDatabaseURL reports whether raw is a PostgreSQL URL with credentials.

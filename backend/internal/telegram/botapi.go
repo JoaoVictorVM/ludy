@@ -21,22 +21,38 @@ type BotAPI struct {
 	handler Handler
 }
 
-// NewBotAPI connects to Telegram with token and checks that the token is valid.
-func NewBotAPI(token string, log *slog.Logger) (*BotAPI, error) {
+// shutdownGrace is how long the update in progress may take to finish after a
+// stop signal. It stays below the 10 seconds Docker waits before killing.
+const shutdownGrace = 8 * time.Second
+
+// NewBotAPI connects to Telegram with token and checks that the token is valid,
+// retrying temporary failures until ctx is done.
+func NewBotAPI(ctx context.Context, token string, log *slog.Logger) (*BotAPI, error) {
+	return newBotAPI(ctx, token, log)
+}
+
+func newBotAPI(ctx context.Context, token string, log *slog.Logger, extra ...bot.Option) (*BotAPI, error) {
 	t := &BotAPI{log: log}
-	b, err := bot.New(token,
+	b, err := bot.New(token, append([]bot.Option{
 		bot.WithDefaultHandler(t.dispatch),
 		// One worker and synchronous handlers: updates are handled one at a
 		// time, in the order Telegram sent them.
 		bot.WithWorkers(1),
 		bot.WithNotAsyncHandlers(),
 		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage}),
-		bot.WithCheckInitTimeout(15*time.Second),
+		bot.WithShutdownGrace(shutdownGrace),
+		bot.WithSkipGetMe(), // checked below, with retries
 		bot.WithErrorsHandler(func(err error) {
 			log.Warn("telegram polling error", "error", err)
 		}),
-	)
+	}, extra...)...)
 	if err != nil {
+		return nil, fmt.Errorf("connect to telegram: %w", err)
+	}
+	if err := Retry(ctx, log, func(ctx context.Context) error {
+		_, err := b.GetMe(ctx)
+		return markRejected(err)
+	}); err != nil {
 		return nil, fmt.Errorf("connect to telegram: %w", err)
 	}
 	t.bot = b
@@ -58,6 +74,16 @@ func (t *BotAPI) Run(ctx context.Context, h Handler) error {
 // Send sends a plain-text message to a chat.
 func (t *BotAPI) Send(ctx context.Context, chatID int64, text string) error {
 	_, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: text})
+	return markRejected(err)
+}
+
+// markRejected adds ErrRejected to the errors that repeating a request cannot fix.
+func markRejected(err error) error {
+	for _, permanent := range []error{bot.ErrorBadRequest, bot.ErrorUnauthorized, bot.ErrorForbidden, bot.ErrorNotFound} {
+		if errors.Is(err, permanent) {
+			return fmt.Errorf("%w: %w", ErrRejected, err)
+		}
+	}
 	return err
 }
 

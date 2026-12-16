@@ -15,7 +15,7 @@ services:
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ludy_test -d ludy_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ludy_test -d ludy_test"]
       interval: 2s
       timeout: 5s
       retries: 30
