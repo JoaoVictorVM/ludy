@@ -33,6 +33,27 @@ func TestFirstRunRegistersAuthorizedUserFromConfig(t *testing.T) {
 	}
 }
 
+func TestChangedTimezoneIsAppliedOnNextStart(t *testing.T) {
+	first := apptest.Start(t, apptest.WithTimezone("America/Sao_Paulo"))
+	before, err := first.Queries.GetUserByTelegramID(context.Background(), apptest.AuthorizedID)
+	if err != nil {
+		t.Fatalf("authorized user not registered: %v", err)
+	}
+
+	restarted := apptest.StartWithPool(t, first.Pool, apptest.WithTimezone("America/Manaus"))
+
+	after, err := restarted.Queries.GetUserByTelegramID(context.Background(), apptest.AuthorizedID)
+	if err != nil {
+		t.Fatalf("authorized user lost on restart: %v", err)
+	}
+	if after.Timezone != "America/Manaus" {
+		t.Errorf("timezone = %q, want America/Manaus", after.Timezone)
+	}
+	if after.ID != before.ID {
+		t.Errorf("user ID changed from %d to %d, want the same user updated", before.ID, after.ID)
+	}
+}
+
 func TestUnauthorizedAccountIsIgnored(t *testing.T) {
 	bot := apptest.Start(t)
 
