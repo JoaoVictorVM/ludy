@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -96,12 +97,26 @@ func answers(lines ...string) *typed {
 }
 
 // run goes through the assistant and returns the text shown, the .env path and
-// the assistant's error. No token typed may ever be shown.
+// the assistant's error. No token or password may ever be shown.
 func run(t *testing.T, telegram *fakeTelegram, in io.Reader, secrets ...string) (string, string, error) {
+	t.Helper()
+	return runIn(t, filepath.Join(t.TempDir(), ".env"), telegram, in, secrets...)
+}
+
+// rerun is run on an installation that already has a .env file.
+func rerun(t *testing.T, existing string, telegram *fakeTelegram, in io.Reader, secrets ...string) (string, string, error) {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envFile, []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return runIn(t, envFile, telegram, in, secrets...)
+}
+
+func runIn(t *testing.T, envFile string, telegram *fakeTelegram, in io.Reader, secrets ...string) (string, string, error) {
 	t.Helper()
 	server := httptest.NewServer(telegram)
 	t.Cleanup(server.Close)
-	envFile := filepath.Join(t.TempDir(), ".env")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var out strings.Builder
@@ -117,12 +132,24 @@ func run(t *testing.T, telegram *fakeTelegram, in io.Reader, secrets ...string) 
 	if err != nil {
 		shown += err.Error()
 	}
-	for _, secret := range append(secrets, "valid-secret") {
+	secrets = append(secrets, "valid-secret")
+	if content, err := os.ReadFile(envFile); err == nil {
+		if password := passwordIn(string(content)); password != "" {
+			secrets = append(secrets, password)
+		}
+	}
+	for _, secret := range secrets {
 		if strings.Contains(shown, secret) {
 			t.Errorf("secret %q was shown:\n%s", secret, shown)
 		}
 	}
 	return out.String(), envFile, err
+}
+
+func passwordIn(env string) string {
+	_, rest, _ := strings.Cut(env, "POSTGRES_PASSWORD=")
+	password, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(password)
 }
 
 func readEnv(t *testing.T, path string) string {
@@ -148,7 +175,7 @@ func TestValidTokenAndConfirmedAccountAreSaved(t *testing.T) {
 	telegram := &fakeTelegram{}
 	telegram.message(1001, `"first_name":"João","last_name":"Silva","username":"joao"`)
 
-	shown, envFile, err := run(t, telegram, answers(validToken, "s"))
+	shown, envFile, err := run(t, telegram, answers(validToken, "s", ""))
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, shown)
 	}
@@ -172,7 +199,7 @@ func TestInvalidTokenIsRefusedAndAskedAgain(t *testing.T) {
 	telegram.message(1001, `"first_name":"João"`)
 
 	shown, envFile, err := run(t, telegram,
-		answers("not/a-token", "42:revoked", validToken, "s"), "not/a-token", "revoked")
+		answers("not/a-token", "42:revoked", validToken, "s", ""), "not/a-token", "revoked")
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, shown)
 	}
@@ -207,7 +234,7 @@ func TestAccountIsChosenWhenSeveralWrote(t *testing.T) {
 	telegram.message(1001, `"first_name":"João"`)
 	telegram.message(2002, `"first_name":"Estranho"`)
 
-	shown, envFile, err := run(t, telegram, answers(validToken, "", "3", "2"))
+	shown, envFile, err := run(t, telegram, answers(validToken, "", "3", "2", ""))
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, shown)
 	}
@@ -236,6 +263,7 @@ func TestAccountsThatAreNotTheInstallersAreSkipped(t *testing.T) {
 					return none
 				},
 				func() string { return "s" },
+				func() string { return "" },
 			}
 
 			shown, envFile, err := run(t, telegram, in)
@@ -259,6 +287,7 @@ func TestWaitingAgainAfterNoMessageArrives(t *testing.T) {
 			return "s"
 		},
 		func() string { return "s" },
+		func() string { return "" },
 	}
 
 	shown, envFile, err := run(t, telegram, in)
@@ -270,14 +299,32 @@ func TestWaitingAgainAfterNoMessageArrives(t *testing.T) {
 	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n")
 }
 
-func TestGivingUpWritesNothing(t *testing.T) {
+func TestAccountStaysPendingWhenTheInstallerGivesUp(t *testing.T) {
 	t.Parallel()
-	shown, envFile, err := run(t, &fakeTelegram{}, answers(validToken, "n"))
+	shown, envFile, err := run(t, &fakeTelegram{}, answers(validToken, "n", ""))
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
 
+	wantContains(t, shown, "[válido] Bot: @meu_ludy_bot", "[pendente] Conta autorizada", "[válido] Fuso horário", "de novo")
+	wantContains(t, readEnv(t, envFile), "TELEGRAM_BOT_TOKEN="+validToken+"\n", "LUDY_AUTHORIZED_TELEGRAM_ID=\n")
+}
+
+func TestInterruptedSetupChangesNothing(t *testing.T) {
+	t.Parallel()
+	shown, envFile, err := run(t, &fakeTelegram{}, answers(validToken))
 	if err == nil || !strings.Contains(err.Error(), "nada foi gravado") {
 		t.Errorf("error = %v, want it to say nothing was saved\n%s", err, shown)
 	}
 	wantNoFile(t, envFile)
+
+	_, envFile, err = rerun(t, configured, &fakeTelegram{}, answers("n", validToken, "s"))
+	if err == nil {
+		t.Error("setup succeeded without every answer")
+	}
+	if content := readEnv(t, envFile); content != configured {
+		t.Errorf("file changed to %q", content)
+	}
 }
 
 func TestSenderNameCannotImitateAUsername(t *testing.T) {
@@ -285,7 +332,7 @@ func TestSenderNameCannotImitateAUsername(t *testing.T) {
 	telegram := &fakeTelegram{}
 	telegram.message(2002, `"first_name":"João Silva (@joao)"`)
 
-	shown, _, err := run(t, telegram, answers(validToken, "s"))
+	shown, _, err := run(t, telegram, answers(validToken, "s", ""))
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, shown)
 	}
@@ -298,7 +345,7 @@ func TestSenderNameCannotControlTheTerminal(t *testing.T) {
 	telegram := &fakeTelegram{}
 	telegram.message(2002, `"first_name":"\u001b[2JJoão\r\n‮"`)
 
-	shown, _, err := run(t, telegram, answers(validToken, "s"))
+	shown, _, err := run(t, telegram, answers(validToken, "s", ""))
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, shown)
 	}
@@ -309,23 +356,233 @@ func TestSenderNameCannotControlTheTerminal(t *testing.T) {
 	}
 }
 
-func TestExistingFileIsNotTouched(t *testing.T) {
+func TestTimezoneIsAskedWithADefaultAndValidated(t *testing.T) {
 	t.Parallel()
-	envFile := filepath.Join(t.TempDir(), ".env")
-	const existing = "POSTGRES_PASSWORD=keep\n"
-	if err := os.WriteFile(envFile, []byte(existing), 0o600); err != nil {
-		t.Fatal(err)
+	for name, test := range map[string]struct {
+		typed []string
+		want  string
+	}{
+		"default": {[]string{""}, "America/Sao_Paulo"},
+		"chosen":  {[]string{"Brasilia", "Local", "America/Manaus"}, "America/Manaus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			telegram := &fakeTelegram{}
+			telegram.message(1001, `"first_name":"João"`)
+
+			shown, envFile, err := run(t, telegram, answers(append([]string{validToken, "s"}, test.typed...)...))
+			if err != nil {
+				t.Fatalf("setup: %v\n%s", err, shown)
+			}
+
+			wantContains(t, shown, "America/Sao_Paulo", "[válido] Fuso horário: "+test.want)
+			if n := strings.Count(shown, "não é um fuso"); n != len(test.typed)-1 {
+				t.Errorf("%d time zones refused, want %d:\n%s", n, len(test.typed)-1, shown)
+			}
+			wantContains(t, readEnv(t, envFile), "LUDY_TIMEZONE="+test.want+"\n")
+		})
+	}
+}
+
+func TestDatabasePasswordIsGeneratedAtRandom(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for range 2 {
+		telegram := &fakeTelegram{}
+		telegram.message(1001, `"first_name":"João"`)
+		shown, envFile, err := run(t, telegram, answers(validToken, "s", ""))
+		if err != nil {
+			t.Fatalf("setup: %v\n%s", err, shown)
+		}
+		wantContains(t, shown, "[válido] Senha do banco", "Tudo pronto")
+		password := passwordIn(readEnv(t, envFile))
+		if !regexp.MustCompile(`^[A-Za-z0-9]{20,}$`).MatchString(password) {
+			t.Errorf("password %q is not long, or not only letters and digits", password)
+		}
+		seen[password] = true
+	}
+	if len(seen) != 2 {
+		t.Error("the same password was generated twice")
+	}
+}
+
+// configured is a complete .env as someone could have edited it by hand.
+const configured = "# mine\nPOSTGRES_PASSWORD=keep-this\nTELEGRAM_BOT_TOKEN=" + validToken +
+	"\nLUDY_AUTHORIZED_TELEGRAM_ID=1001\nLUDY_TIMEZONE=America/Manaus # home\nOTHER=x\n"
+
+func TestKeepingEveryValueLeavesTheFileAsItWas(t *testing.T) {
+	t.Parallel()
+	shown, envFile, err := rerun(t, configured, &fakeTelegram{}, answers("s", "s", "s"))
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
 	}
 
-	var out strings.Builder
-	err := setup.Run(context.Background(), setup.Config{In: answers(), Out: &out, EnvFile: envFile})
+	wantContains(t, shown, "ID 1001", "America/Manaus", "Tudo pronto",
+		"[válido] Bot: @meu_ludy_bot", "[válido] Conta autorizada: ID 1001",
+		"[válido] Fuso horário: America/Manaus", "[válido] Senha do banco: mantida")
+	if content := readEnv(t, envFile); content != configured {
+		t.Errorf("file changed to:\n%s", content)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(envFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Errorf("file mode = %o, want 600", mode)
+		}
+	}
+}
 
-	if err == nil || !strings.Contains(err.Error(), "já existe") {
-		t.Errorf("error = %v, want it to say the file exists", err)
+func TestOnlyTheValuesReplacedChange(t *testing.T) {
+	t.Parallel()
+	telegram := &fakeTelegram{}
+	telegram.message(3003, `"first_name":"João"`)
+	existing := strings.Replace(configured, validToken, "41:old-one", 1)
+
+	shown, envFile, err := rerun(t, existing, telegram,
+		answers("n", validToken, "n", "s", "n", "America/Recife"), "old-one")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
 	}
-	if content := readEnv(t, envFile); content != existing {
-		t.Errorf("file changed to %q", content)
+
+	want := "# mine\nPOSTGRES_PASSWORD=keep-this\nTELEGRAM_BOT_TOKEN=" + validToken +
+		"\nLUDY_AUTHORIZED_TELEGRAM_ID=3003\nLUDY_TIMEZONE=America/Recife\nOTHER=x\n"
+	if content := readEnv(t, envFile); content != want {
+		t.Errorf("file = %q\nwant   %q", content, want)
 	}
+}
+
+func TestExistingPasswordIsPreservedHoweverItIsWritten(t *testing.T) {
+	t.Parallel()
+	for name, line := range map[string]string{
+		"exported":        "export POSTGRES_PASSWORD=keep-this",
+		"quoted":          `POSTGRES_PASSWORD="keep-this"`,
+		"spaced":          "  POSTGRES_PASSWORD = keep-this",
+		"windows":         "POSTGRES_PASSWORD=keep-this\r",
+		"byte order mark": "\ufeffPOSTGRES_PASSWORD=keep-this",
+		"colon":           "POSTGRES_PASSWORD: keep-this",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shown, envFile, err := rerun(t, line+"\n", &fakeTelegram{}, answers(validToken, "n", ""), "keep-this")
+			if err != nil {
+				t.Fatalf("setup: %v\n%s", err, shown)
+			}
+			content := readEnv(t, envFile)
+			if !strings.HasPrefix(content, line+"\n") || strings.Count(content, "POSTGRES_PASSWORD") != 1 {
+				t.Errorf("password not preserved as written: %q", content)
+			}
+			wantContains(t, shown, "[válido] Senha do banco: mantida")
+		})
+	}
+}
+
+func TestMissingPasswordIsGeneratedInAnExistingFile(t *testing.T) {
+	t.Parallel()
+	for name, line := range map[string]string{"blank": "POSTGRES_PASSWORD=", "absent": "OTHER=x"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shown, envFile, err := rerun(t, line, &fakeTelegram{}, answers(validToken, "n", ""))
+			if err != nil {
+				t.Fatalf("setup: %v\n%s", err, shown)
+			}
+			if password := passwordIn(readEnv(t, envFile)); len(password) < 20 {
+				t.Errorf("password = %q, want a generated one", password)
+			}
+		})
+	}
+}
+
+// Compose reads a password in all of these. Generating another one would lock the
+// installer out of the database.
+func TestPasswordThatCannotBeReadIsNeverReplaced(t *testing.T) {
+	t.Parallel()
+	for name, existing := range map[string]string{
+		"invisible space before":    "\u00a0POSTGRES_PASSWORD=real\n",
+		"invisible space after":     "POSTGRES_PASSWORD\u00a0=real\n",
+		"after another on the line": "A='x' POSTGRES_PASSWORD=real\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shown, envFile, err := rerun(t, existing, &fakeTelegram{}, answers(validToken, "n", ""), "real")
+
+			if err == nil || !strings.Contains(err.Error(), "POSTGRES_PASSWORD") {
+				t.Errorf("error = %v, want it to name the setting\n%s", err, shown)
+			}
+			if content := readEnv(t, envFile); content != existing {
+				t.Errorf("file changed to %q", content)
+			}
+		})
+	}
+}
+
+func TestPasswordTheBotCannotUseIsPendingButKept(t *testing.T) {
+	t.Parallel()
+	for name, password := range map[string]string{
+		"breaks the URL":              "a/b@c",
+		"changed by the URL":          "a%41b",
+		"a variable for Compose":      "$UNSET",
+		"literally this, for Compose": " # fill in",
+		"unclosed quote":              `"unclosed`,
+		"in two lines":                "\"\nreal\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			existing := strings.Replace(configured, "keep-this", password, 1)
+
+			shown, envFile, err := rerun(t, existing, &fakeTelegram{}, answers("s", "s", "s"), password)
+			if err != nil {
+				t.Fatalf("setup: %v\n%s", err, shown)
+			}
+
+			wantContains(t, shown, "[pendente] Senha do banco")
+			if content := readEnv(t, envFile); content != existing {
+				t.Errorf("file changed to %q", content)
+			}
+		})
+	}
+}
+
+func TestInvalidConfiguredValuesAreAskedAgainWithoutBeingShown(t *testing.T) {
+	t.Parallel()
+	telegram := &fakeTelegram{}
+	telegram.message(1001, `"first_name":"João"`)
+	existing := "TELEGRAM_BOT_TOKEN=bad1\nLUDY_AUTHORIZED_TELEGRAM_ID=bad2\nLUDY_TIMEZONE=bad3\n"
+
+	shown, envFile, err := rerun(t, existing, telegram, answers(validToken, "s", ""), "bad1", "bad2", "bad3")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
+
+	wantContains(t, shown, "O token configurado não é válido", "A conta configurada não é válida", "O fuso configurado não é válido")
+	wantContains(t, readEnv(t, envFile), "TELEGRAM_BOT_TOKEN="+validToken+"\nLUDY_AUTHORIZED_TELEGRAM_ID=1001\nLUDY_TIMEZONE=America/Sao_Paulo\n")
+}
+
+func TestConfiguredTokenRefusedByTelegramIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	existing := strings.Replace(configured, validToken, "42:revoked", 1)
+
+	shown, envFile, err := rerun(t, existing, &fakeTelegram{}, answers("s", validToken, "s", "s"), "revoked")
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
+
+	wantContains(t, shown, "recusou")
+	if content := readEnv(t, envFile); content != configured {
+		t.Errorf("file = %q, want only the token replaced", content)
+	}
+}
+
+func TestOtherValuesCanChangeWhileTelegramIsUnreachable(t *testing.T) {
+	t.Parallel()
+	shown, envFile, err := rerun(t, configured, &fakeTelegram{down: true}, answers("s", "n", "n", "America/Recife"))
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
+
+	wantContains(t, shown, "[pendente] Bot", "[válido] Conta autorizada: ID 1001", "[válido] Fuso horário: America/Recife")
+	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n", "LUDY_TIMEZONE=America/Recife\n")
 }
 
 func wantNoFile(t *testing.T, path string) {
