@@ -273,14 +273,18 @@ func (a *assistant) configurePassword() status {
 func (a *assistant) findAccount(ctx context.Context, bot *telegram.BotAPI) (*account, error) {
 	for {
 		a.say("\nAgora envie qualquer mensagem para @%s pelo Telegram, com a conta que vai usar o Ludy. Aguardando...", bot.Username())
-		found, err := a.waitSenders(ctx, bot)
+		found, conflict, err := a.waitSenders(ctx, bot)
 		if err != nil {
 			return nil, err
 		}
 
 		switch len(found) {
 		case 0:
-			a.say("Nenhuma mensagem chegou a tempo. Confira sua conexão, se a conversa é com @%s e se a mensagem foi enviada.", bot.Username())
+			if conflict {
+				a.say("Outro programa já está recebendo as mensagens de @%s, provavelmente o próprio Ludy. É preciso pará-lo antes: docker compose stop bot", bot.Username())
+			} else {
+				a.say("Nenhuma mensagem chegou a tempo. Confira sua conexão, se a conversa é com @%s e se a mensagem foi enviada.", bot.Username())
+			}
 			again, err := a.confirm(ctx, "Tentar de novo?")
 			if err != nil || !again {
 				return nil, err
@@ -311,10 +315,15 @@ func (a *assistant) findAccount(ctx context.Context, bot *telegram.BotAPI) (*acc
 }
 
 // waitSenders returns the accounts that wrote to the bot in private, or none if
-// no message arrives in time.
-func (a *assistant) waitSenders(ctx context.Context, bot *telegram.BotAPI) (found []account, err error) {
+// no message arrives in time. It stops early, reporting a conflict, if another
+// program is receiving the messages.
+func (a *assistant) waitSenders(ctx context.Context, bot *telegram.BotAPI) (found []account, conflict bool, err error) {
 	waitCtx, stop := context.WithTimeout(ctx, a.MessageTimeout)
 	defer stop()
+	bot.OnConflict(func() {
+		conflict = true
+		stop()
+	})
 	// Run only ends with waitCtx, so its error says nothing else.
 	_ = bot.Run(waitCtx, func(_ context.Context, u telegram.Update) error {
 		if !u.Private || slices.ContainsFunc(found, func(s account) bool { return s.id == u.SenderID }) {
@@ -326,7 +335,7 @@ func (a *assistant) waitSenders(ctx context.Context, bot *telegram.BotAPI) (foun
 		found = append(found, account{id: u.SenderID, username: u.SenderUsername, name: u.SenderName})
 		return nil
 	})
-	return found, ctx.Err()
+	return found, conflict, ctx.Err()
 }
 
 // String puts the username first and quotes the name, which is free text: it can

@@ -27,6 +27,7 @@ type fakeTelegram struct {
 	mu      sync.Mutex
 	updates []string // JSON; the update at index i has ID i+1
 	down    bool
+	busy    bool // another program is receiving the updates
 }
 
 // message makes an account send a private message to the bot.
@@ -54,6 +55,18 @@ func (f *fakeTelegram) pending(offset int) []string {
 	return f.updates[min(max(offset-1, 0), len(f.updates)):]
 }
 
+func (f *fakeTelegram) setBusy(busy bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busy = busy
+}
+
+func (f *fakeTelegram) isBusy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.busy
+}
+
 func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(r.FormValue("offset"))
 	switch {
@@ -61,6 +74,8 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	case r.URL.Path == "/bot"+validToken+"/getMe":
 		_, _ = io.WriteString(w, `{"ok":true,"result":{"id":42,"is_bot":true,"first_name":"Ludy","username":"meu_ludy_bot"}}`)
+	case r.URL.Path == "/bot"+validToken+"/getUpdates" && f.isBusy():
+		_, _ = io.WriteString(w, `{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`)
 	case r.URL.Path == "/bot"+validToken+"/getUpdates":
 		for len(f.pending(offset)) == 0 {
 			select {
@@ -583,6 +598,32 @@ func TestOtherValuesCanChangeWhileTelegramIsUnreachable(t *testing.T) {
 
 	wantContains(t, shown, "[pendente] Bot", "[válido] Conta autorizada: ID 1001", "[válido] Fuso horário: America/Recife")
 	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n", "LUDY_TIMEZONE=America/Recife\n")
+}
+
+func TestRunningBotIsReportedAsTheReasonNoMessageArrives(t *testing.T) {
+	t.Parallel()
+	telegram := &fakeTelegram{busy: true}
+	in := &typed{
+		func() string { return validToken },
+		func() string { // the installer stops the bot and tries again
+			telegram.setBusy(false)
+			telegram.message(1001, `"first_name":"João"`)
+			return "s"
+		},
+		func() string { return "s" },
+		func() string { return "" },
+	}
+
+	shown, envFile, err := run(t, telegram, in)
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
+
+	wantContains(t, shown, "docker compose stop bot")
+	if strings.Contains(shown, "Nenhuma mensagem") {
+		t.Errorf("conflict reported as a missing message:\n%s", shown)
+	}
+	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n")
 }
 
 func wantNoFile(t *testing.T, path string) {
