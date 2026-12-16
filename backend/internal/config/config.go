@@ -25,6 +25,26 @@ var tokenFormat = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 // Telegram knows whether it works.
 func ValidTelegramToken(token string) bool { return tokenFormat.MatchString(token) }
 
+// passwordFormat holds the characters that mean themselves both in a .env file
+// and in the connection URL that compose.yaml builds.
+var passwordFormat = regexp.MustCompile(`^[A-Za-z0-9._:~!&()*+,;=-]+$`)
+
+// ValidDatabasePassword reports whether the bot can connect with password.
+func ValidDatabasePassword(password string) bool { return passwordFormat.MatchString(password) }
+
+// ValidTimezone reports whether name is an IANA time zone.
+func ValidTimezone(name string) bool {
+	// LoadLocation also accepts "", and "Local", which is whatever the machine uses.
+	_, err := time.LoadLocation(name)
+	return err == nil && name != "" && name != "Local"
+}
+
+// ParseTelegramID reads the ID of a Telegram account, which is always positive.
+func ParseTelegramID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, err == nil && id > 0
+}
+
 // Config holds the bot's settings.
 type Config struct {
 	TelegramToken        string
@@ -55,16 +75,15 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.Timezone == "" {
 		cfg.Timezone = DefaultTimezone
 	}
-	// LoadLocation also accepts "Local", which is whatever the machine uses.
-	if _, err := time.LoadLocation(cfg.Timezone); err != nil || cfg.Timezone == "Local" {
+	if !ValidTimezone(cfg.Timezone) {
 		errs = append(errs, errors.New("LUDY_TIMEZONE must be an IANA time zone, such as "+DefaultTimezone))
 	}
 	if cfg.TelegramToken != "" && !ValidTelegramToken(cfg.TelegramToken) {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN is not a valid bot token; copy it again from @BotFather"))
 	}
 	if raw := required("LUDY_AUTHORIZED_TELEGRAM_ID"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
+		id, ok := ParseTelegramID(raw)
+		if !ok {
 			errs = append(errs, errors.New("LUDY_AUTHORIZED_TELEGRAM_ID must be a positive number"))
 		}
 		cfg.AuthorizedTelegramID = id
