@@ -23,6 +23,7 @@ type Fake struct {
 	ready   chan struct{}
 	once    sync.Once
 	sent    []Message
+	fails   []error
 }
 
 // New returns a Fake transport.
@@ -38,10 +39,22 @@ func (f *Fake) Run(ctx context.Context, h telegram.Handler) error {
 	return nil
 }
 
-// Send records the message.
+// FailSends makes the next sends fail with errs, one error per attempt.
+func (f *Fake) FailSends(errs ...error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fails = append(f.fails, errs...)
+}
+
+// Send records the message, unless FailSends made it fail.
 func (f *Fake) Send(_ context.Context, chatID int64, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.fails) > 0 {
+		err := f.fails[0]
+		f.fails = f.fails[1:]
+		return err
+	}
 	f.sent = append(f.sent, Message{ChatID: chatID, Text: text})
 	return nil
 }

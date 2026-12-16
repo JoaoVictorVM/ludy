@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -25,6 +26,10 @@ const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/ajuda - mos
 
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
+
+// sendTimeout bounds how long a reply is retried, since the next updates wait
+// for it.
+const sendTimeout = time.Minute
 
 // Sender sends messages to Telegram.
 type Sender interface {
@@ -76,9 +81,13 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		return nil
 	}
 
-	// Sent after the commit: a failed send loses the reply but never repeats
-	// the processing.
-	if err := h.sender.Send(ctx, u.ChatID, reply); err != nil {
+	// Sent after the commit: a send that keeps failing loses the reply but never
+	// repeats the processing.
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	if err := telegram.Retry(ctx, h.log, func(ctx context.Context) error {
+		return h.sender.Send(ctx, u.ChatID, reply)
+	}); err != nil {
 		return fmt.Errorf("send reply: %w", err)
 	}
 	return nil

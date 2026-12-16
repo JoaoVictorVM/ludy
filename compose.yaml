@@ -11,8 +11,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     networks: [internal]
+    # Over TCP, because the temporary server of the first initialization accepts
+    # only local sockets and would pass as healthy too early.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ludy -d ludy"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ludy -d ludy"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -34,11 +36,26 @@ services:
     # are published, so nothing outside the machine can connect in.
     networks: [internal, egress]
 
+  # Maintenance commands, run on demand and never started by `up`:
+  # docker compose run --rm admin migrate status
+  admin:
+    profiles: [admin]
+    build:
+      context: ./backend
+    image: ludy-backend:dev
+    entrypoint: ["/ludy-admin"]
+    environment:
+      LUDY_DATABASE_URL: postgres://ludy:${POSTGRES_PASSWORD}@postgres:5432/ludy?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+
 volumes:
   pgdata:
 
 networks:
-  # No route outside the host: only the bot and the database talk here.
+  # No route outside the host: only Ludy's own services talk here.
   internal:
     internal: true
   egress:
