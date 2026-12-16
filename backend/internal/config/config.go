@@ -4,12 +4,22 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // DefaultTimezone is used when LUDY_TIMEZONE is not set.
 const DefaultTimezone = "America/Sao_Paulo"
+
+// tokenFormat is the shape of a Telegram bot token: the bot's ID and a secret.
+// The token goes into the Bot API URL, where other characters could break the
+// URL and surface the token in an error.
+var tokenFormat = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
 // Config holds the bot's settings.
 type Config struct {
@@ -39,6 +49,16 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.Timezone == "" {
 		cfg.Timezone = DefaultTimezone
 	}
+	// LoadLocation also accepts "Local", which is whatever the machine uses.
+	if _, err := time.LoadLocation(cfg.Timezone); err != nil || cfg.Timezone == "Local" {
+		errs = append(errs, errors.New("LUDY_TIMEZONE must be an IANA time zone, such as "+DefaultTimezone))
+	}
+	if cfg.TelegramToken != "" && !tokenFormat.MatchString(cfg.TelegramToken) {
+		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN is not a valid bot token; copy it again from @BotFather"))
+	}
+	if cfg.DatabaseURL != "" && !validDatabaseURL(cfg.DatabaseURL) {
+		errs = append(errs, errors.New("LUDY_DATABASE_URL is not a valid PostgreSQL URL; if it is built from POSTGRES_PASSWORD, use only letters and digits in the password"))
+	}
 	if raw := required("LUDY_AUTHORIZED_TELEGRAM_ID"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
@@ -47,4 +67,17 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.AuthorizedTelegramID = id
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// validDatabaseURL reports whether raw is a PostgreSQL URL with credentials.
+// An unescaped "/", "?", "#" or "@" in the password can make part of it be read
+// as a host, database name or option, which connection errors show. Such a URL
+// has no credentials left or more than one "@".
+func validDatabaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil || strings.Count(raw, "@") != 1 {
+		return false
+	}
+	_, err = pgxpool.ParseConfig(raw)
+	return err == nil
 }

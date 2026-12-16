@@ -1,0 +1,97 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/JoaoVictorVM/ludy/backend/internal/config"
+)
+
+// load loads a valid configuration with the given variables replaced.
+func load(overrides map[string]string) (config.Config, error) {
+	env := map[string]string{
+		"TELEGRAM_BOT_TOKEN":          "123456:AAbb_cc-DD",
+		"LUDY_AUTHORIZED_TELEGRAM_ID": "1001",
+		"LUDY_TIMEZONE":               "America/Manaus",
+		"LUDY_DATABASE_URL":           "postgres://ludy:abc123@postgres:5432/ludy?sslmode=disable",
+	}
+	for name, value := range overrides {
+		env[name] = value
+	}
+	return config.Load(func(name string) string { return env[name] })
+}
+
+func TestValidConfigurationIsLoaded(t *testing.T) {
+	cfg, err := load(nil)
+	if err != nil {
+		t.Fatalf("valid configuration refused: %v", err)
+	}
+	want := config.Config{
+		TelegramToken:        "123456:AAbb_cc-DD",
+		AuthorizedTelegramID: 1001,
+		Timezone:             "America/Manaus",
+		DatabaseURL:          "postgres://ludy:abc123@postgres:5432/ludy?sslmode=disable",
+	}
+	if cfg != want {
+		t.Errorf("config = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestMissingTimezoneDefaultsToSaoPaulo(t *testing.T) {
+	cfg, err := load(map[string]string{"LUDY_TIMEZONE": ""})
+	if err != nil {
+		t.Fatalf("missing time zone refused: %v", err)
+	}
+	if cfg.Timezone != "America/Sao_Paulo" {
+		t.Errorf("timezone = %q, want America/Sao_Paulo", cfg.Timezone)
+	}
+}
+
+func TestMissingRequiredVariablesAreAllNamed(t *testing.T) {
+	required := []string{"TELEGRAM_BOT_TOKEN", "LUDY_AUTHORIZED_TELEGRAM_ID", "LUDY_DATABASE_URL"}
+	_, err := load(map[string]string{required[0]: "", required[1]: " ", required[2]: ""})
+	if err == nil {
+		t.Fatal("configuration without required variables was accepted")
+	}
+	for _, name := range required {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}
+
+func TestInvalidValueIsRefusedWithoutBeingShown(t *testing.T) {
+	// Every value contains "s3cret", which must never reach the error.
+	for _, tc := range []struct{ scenario, name, value string }{
+		{"account ID is not a number", "LUDY_AUTHORIZED_TELEGRAM_ID", "s3cret"},
+		{"time zone does not exist", "LUDY_TIMEZONE", "America/s3cret"},
+		{"token without bot ID", "TELEGRAM_BOT_TOKEN", "s3cret"},
+		{"token that breaks the API URL", "TELEGRAM_BOT_TOKEN", "123456:s3cret%zz"},
+		{"not a database URL", "LUDY_DATABASE_URL", "s3cret"},
+		{"unknown database option value", "LUDY_DATABASE_URL", "postgres://ludy:s3cret@postgres:5432/ludy?sslmode=maybe"},
+		{"password with a slash", "LUDY_DATABASE_URL", "postgres://ludy:s3cret/x@postgres:5432/ludy"},
+		{"password read as port and database", "LUDY_DATABASE_URL", "postgres://ludy:12/s3cret@postgres:5432/ludy"},
+		{"password read as port and options", "LUDY_DATABASE_URL", "postgres://ludy:12?s3cret@postgres:5432/ludy"},
+		{"password read as host and database", "LUDY_DATABASE_URL", "postgres://ludy:ab@cd/s3cret@postgres:5432/ludy"},
+		{"password read as port and fragment", "LUDY_DATABASE_URL", "postgres://ludy:12#s3cret@postgres:5432/ludy"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			_, err := load(map[string]string{tc.name: tc.value})
+			if err == nil {
+				t.Fatalf("invalid %s was accepted", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.name) {
+				t.Errorf("error %q does not name %s", err, tc.name)
+			}
+			if strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("error %q shows the value of %s", err, tc.name)
+			}
+		})
+	}
+}
+
+func TestMachineLocalTimezoneIsRefused(t *testing.T) {
+	if _, err := load(map[string]string{"LUDY_TIMEZONE": "Local"}); err == nil {
+		t.Error("\"Local\" was accepted, but it is not an IANA time zone")
+	}
+}
