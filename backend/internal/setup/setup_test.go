@@ -358,7 +358,7 @@ func TestSenderNameCannotImitateAUsername(t *testing.T) {
 func TestSenderNameCannotControlTheTerminal(t *testing.T) {
 	t.Parallel()
 	telegram := &fakeTelegram{}
-	telegram.message(2002, `"first_name":"\u001b[2JJoão\r\n‮"`)
+	telegram.message(2002, `"first_name":"\u001b[2JJoão\r\n\u202e"`)
 
 	shown, _, err := run(t, telegram, answers(validToken, "s", ""))
 	if err != nil {
@@ -366,7 +366,7 @@ func TestSenderNameCannotControlTheTerminal(t *testing.T) {
 	}
 
 	wantContains(t, shown, "[2JJoão", "ID 2002")
-	if strings.ContainsAny(shown, "\x1b\r‮") {
+	if strings.ContainsAny(shown, "\x1b\r\u202e") {
 		t.Errorf("control characters shown: %q", shown)
 	}
 }
