@@ -1,0 +1,10 @@
+version: "2"
+
+linters:
+  default: standard
+
+# Unformatted files fail `golangci-lint run`; `golangci-lint fmt` fixes them.
+formatters:
+  enable:
+    - gofmt
+    - goimports
