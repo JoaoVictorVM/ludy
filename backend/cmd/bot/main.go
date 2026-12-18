@@ -57,9 +57,12 @@ func run(log *slog.Logger) error {
 	}
 
 	log.Info("bot started", "timezone", cfg.Timezone)
-	a := app.New(app.Config{
+	a, err := app.New(app.Config{
 		AuthorizedTelegramID: cfg.AuthorizedTelegramID,
 		Timezone:             cfg.Timezone,
 	}, pool, transport, clock.Real{}, log)
+	if err != nil {
+		return err
+	}
 	return a.Run(ctx)
 }

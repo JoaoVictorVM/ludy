@@ -1,20 +1,27 @@
 // Package apptest runs the whole bot against a fake Telegram transport, a fake
 // clock and an isolated database. It is the main test seam of the backend: an
 // update goes in, and tests observe the messages sent and the database state.
+// Jobs run only when the test asks, at the fake clock's time.
 package apptest
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
+	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/storagetest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
@@ -32,7 +39,10 @@ type Bot struct {
 	Queries  *db.Queries
 	Config   app.Config
 
-	ctx context.Context
+	ctx       context.Context
+	stop      func()
+	jobs      *rivertest.Worker[outbox.Args, pgx.Tx]
+	jobClient *river.Client[pgx.Tx]
 }
 
 // Option customizes the bot under test.
@@ -40,6 +50,10 @@ type Option func(*app.Config)
 
 // WithTimezone sets the configured time zone.
 func WithTimezone(tz string) Option { return func(c *app.Config) { c.Timezone = tz } }
+
+// WithJobsRunning lets the bot work jobs by itself, in real time, as it does in
+// production. Tests then wait for the results instead of calling RunDueJobs.
+func WithJobsRunning() Option { return func(c *app.Config) { c.ManualJobs = false } }
 
 // Start runs the bot on a fresh database until the test ends.
 func Start(t *testing.T, opts ...Option) *Bot {
@@ -51,14 +65,17 @@ func Start(t *testing.T, opts ...Option) *Bot {
 // a restart with different configuration.
 func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 	t.Helper()
-	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo"}
+	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo", ManualJobs: true}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	fake := telegramtest.New()
 	clk := clock.NewFake(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a := app.New(cfg, pool, fake, clk, log)
+	a, err := app.New(cfg, pool, fake, clk, log)
+	if err != nil {
+		t.Fatalf("build bot: %v", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -86,15 +103,77 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		t.Fatalf("bot failed to start: %v", err)
 	}
 
-	return &Bot{Telegram: fake, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, ctx: ctx}
+	b := &Bot{Telegram: fake, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, ctx: ctx, stop: stop}
+	if cfg.ManualJobs {
+		// The worker reads the fake clock, so retries are scheduled in fake time.
+		riverCfg := &river.Config{Test: river.TestConfig{Time: clk}}
+		b.jobs = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, outbox.NewWorker(pool, fake, log))
+		if b.jobClient, err = river.NewClient(riverpgxv5.New(nil), riverCfg); err != nil {
+			t.Fatalf("build job client: %v", err)
+		}
+	}
+	return b
 }
 
-// Send delivers an update and waits until the bot has handled it.
+// Stop stops the bot and waits until it has stopped. Tests that do not call it
+// have the bot stopped when they end.
+func (b *Bot) Stop() { b.stop() }
+
+// Send delivers an update, waits until the bot has handled it and then runs
+// the jobs already due, such as sending the reply.
 func (b *Bot) Send(t *testing.T, u telegram.Update) {
 	t.Helper()
 	if err := b.Telegram.Deliver(b.ctx, u); err != nil {
 		t.Fatalf("handle update %d: %v", u.ID, err)
 	}
+	if b.jobs != nil {
+		b.RunDueJobs(t)
+	}
+}
+
+// RunDueJobs works, one at a time, every job due at the fake clock's time,
+// including retries that become due. A job that fails is scheduled again for
+// later, as in production; advance the clock to make it due.
+func (b *Bot) RunDueJobs(t *testing.T) {
+	t.Helper()
+	if b.jobs == nil {
+		t.Fatal("RunDueJobs needs jobs worked manually; the bot was started WithJobsRunning")
+	}
+	ctx := context.Background()
+	// Bounded so a job that keeps itself due fails the test instead of hanging it.
+	for range 1000 {
+		ran := false
+		err := pgx.BeginFunc(ctx, b.Pool, func(tx pgx.Tx) error {
+			var id int64
+			err := tx.QueryRow(ctx, `SELECT id FROM river_job
+				WHERE state IN ('available', 'scheduled', 'retryable') AND scheduled_at <= $1
+				ORDER BY scheduled_at, id LIMIT 1`, b.Clock.Now()).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			job, err := b.jobClient.JobGetTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			ran = true
+			// A failed job is an outcome under test, recorded in the job row; only
+			// a failure to run it at all stops the test.
+			if res, err := b.jobs.WorkJob(ctx, t, tx, job); res == nil {
+				return fmt.Errorf("work job %d: %w", id, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("run due jobs: %v", err)
+		}
+		if !ran {
+			return
+		}
+	}
+	t.Fatal("jobs are still due after 1000 runs")
 }
 
 // Sent returns the messages the bot has sent.
