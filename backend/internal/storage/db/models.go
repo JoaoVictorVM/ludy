@@ -8,11 +8,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Game struct {
+	ID                int64
+	Source            string
+	IgdbID            pgtype.Int8
+	Title             string
+	Description       pgtype.Text
+	CoverUrl          pgtype.Text
+	ReleaseYear       pgtype.Int4
+	Genres            []byte
+	Themes            []byte
+	Platforms         []byte
+	MetadataUpdatedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+}
+
+type LibraryEntry struct {
+	ID        int64
+	UserID    int64
+	GameID    int64
+	CreatedAt pgtype.Timestamptz
+}
+
+type Operation struct {
+	ID        int64
+	UserID    int64
+	UpdateID  int64
+	Kind      string
+	TargetID  int64
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type OutboxMessage struct {
 	ID        int64
 	ChatID    int64
 	Text      string
 	CreatedAt pgtype.Timestamptz
+	Buttons   []byte
+}
+
+type PlayLaterEntry struct {
+	ID             int64
+	LibraryEntryID int64
+	Status         string
+	CreatedAt      pgtype.Timestamptz
 }
 
 type ProcessedUpdate struct {
@@ -27,4 +67,12 @@ type User struct {
 	Timezone       string
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type WorkflowSession struct {
+	ID        int64
+	UserID    int64
+	Step      string
+	State     []byte
+	ExpiresAt pgtype.Timestamptz
 }

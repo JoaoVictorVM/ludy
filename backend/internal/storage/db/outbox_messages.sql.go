@@ -12,18 +12,24 @@ import (
 )
 
 const addOutboxMessage = `-- name: AddOutboxMessage :exec
-INSERT INTO outbox_messages (chat_id, text, created_at)
-VALUES ($1, $2, $3)
+INSERT INTO outbox_messages (chat_id, text, buttons, created_at)
+VALUES ($1, $2, $3, $4)
 `
 
 type AddOutboxMessageParams struct {
 	ChatID    int64
 	Text      string
+	Buttons   []byte
 	CreatedAt pgtype.Timestamptz
 }
 
 func (q *Queries) AddOutboxMessage(ctx context.Context, arg AddOutboxMessageParams) error {
-	_, err := q.db.Exec(ctx, addOutboxMessage, arg.ChatID, arg.Text, arg.CreatedAt)
+	_, err := q.db.Exec(ctx, addOutboxMessage,
+		arg.ChatID,
+		arg.Text,
+		arg.Buttons,
+		arg.CreatedAt,
+	)
 	return err
 }
 
@@ -37,7 +43,7 @@ func (q *Queries) DeleteOutboxMessage(ctx context.Context, id int64) error {
 }
 
 const nextOutboxMessage = `-- name: NextOutboxMessage :one
-SELECT id, chat_id, text, created_at FROM outbox_messages
+SELECT id, chat_id, text, created_at, buttons FROM outbox_messages
 WHERE chat_id = $1
 ORDER BY id
 LIMIT 1
@@ -51,6 +57,7 @@ func (q *Queries) NextOutboxMessage(ctx context.Context, chatID int64) (OutboxMe
 		&i.ChatID,
 		&i.Text,
 		&i.CreatedAt,
+		&i.Buttons,
 	)
 	return i, err
 }

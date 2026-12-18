@@ -5,6 +5,7 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -53,12 +54,20 @@ func New(jobs *river.Client[pgx.Tx], c clock.Clock) *Outbox {
 	return &Outbox{jobs: jobs, clock: c}
 }
 
-// Add stores a message for chatID in tx and schedules its delivery. Nothing is
+// Add stores m for chatID in tx and schedules its delivery. Nothing is
 // sent if tx rolls back.
-func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, text string) error {
+func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Message) error {
+	var buttons []byte
+	if len(m.Buttons) > 0 {
+		var err error
+		if buttons, err = json.Marshal(m.Buttons); err != nil {
+			return fmt.Errorf("encode buttons: %w", err)
+		}
+	}
 	err := db.New(tx).AddOutboxMessage(ctx, db.AddOutboxMessageParams{
 		ChatID:    chatID,
-		Text:      text,
+		Text:      m.Text,
+		Buttons:   buttons,
 		CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
 	})
 	if err != nil {
@@ -105,7 +114,13 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		if err != nil {
 			return fmt.Errorf("read outbox: %w", err)
 		}
-		_, sendErr := w.sender.Send(ctx, msg.ChatID, telegram.Message{Text: msg.Text})
+		m := telegram.Message{Text: msg.Text}
+		if msg.Buttons != nil {
+			if err := json.Unmarshal(msg.Buttons, &m.Buttons); err != nil {
+				return fmt.Errorf("read buttons of outbox message %d: %w", msg.ID, err)
+			}
+		}
+		_, sendErr := w.sender.Send(ctx, msg.ChatID, m)
 		lastAttempt := job.Attempt >= job.MaxAttempts
 		switch {
 		case errors.Is(sendErr, telegram.ErrRejected):

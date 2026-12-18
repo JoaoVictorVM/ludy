@@ -43,12 +43,12 @@ type Message struct {
 	Buttons [][]Button
 }
 
-// Button is a button below a message.
+// Button is a button below a message. The outbox stores it as JSON.
 type Button struct {
 	// Text is the label the user sees.
-	Text string
+	Text string `json:"text"`
 	// Data comes back in the tap. Telegram takes from 1 to 64 bytes.
-	Data string
+	Data string `json:"data"`
 }
 
 // Handler processes one update. Updates are delivered one at a time, in the

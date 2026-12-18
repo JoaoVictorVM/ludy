@@ -21,6 +21,7 @@ import (
 	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app"
+	"github.com/JoaoVictorVM/ludy/backend/internal/catalog/catalogtest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
@@ -35,6 +36,7 @@ const AuthorizedID int64 = 1001
 // Bot is a running bot under test.
 type Bot struct {
 	Telegram *telegramtest.Fake
+	Catalog  *catalogtest.Fake
 	Clock    *clock.Fake
 	Pool     *pgxpool.Pool
 	Queries  *db.Queries
@@ -90,10 +92,11 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		o(&cfg)
 	}
 	fake := telegramtest.New()
+	games := &catalogtest.Fake{}
 	clk := clock.NewFake(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 	logged := &Log{}
 	log := slog.New(slog.NewTextHandler(logged, nil))
-	a, err := app.New(cfg, pool, fake, clk, log)
+	a, err := app.New(cfg, pool, fake, games, clk, log)
 	if err != nil {
 		t.Fatalf("build bot: %v", err)
 	}
@@ -124,7 +127,7 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		t.Fatalf("bot failed to start: %v", err)
 	}
 
-	b := &Bot{Telegram: fake, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, Log: logged, ctx: ctx, stop: stop}
+	b := &Bot{Telegram: fake, Catalog: games, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, Log: logged, ctx: ctx, stop: stop}
 	if cfg.ManualJobs {
 		// The worker reads the fake clock, so retries are scheduled in fake time.
 		riverCfg := &river.Config{Test: river.TestConfig{Time: clk}}

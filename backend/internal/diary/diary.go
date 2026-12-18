@@ -1,0 +1,212 @@
+// Package diary holds the domain operations on the user's library. They take
+// resolved arguments and know nothing about Telegram, so that commands and the
+// AI share the same rules.
+package diary
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
+	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
+	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
+)
+
+// Interaction identifies who asked for an operation and with which update.
+type Interaction struct {
+	UserID   int64
+	UpdateID int64
+}
+
+// Game is the game an operation is about: one already in the library when ID is
+// set, else one from the catalog when IGDBID is set, else a manual one, of which
+// only the title counts.
+type Game struct {
+	ID int64 `json:"id,omitempty"`
+	catalog.Game
+}
+
+// Manual reports whether g was registered by title, not from the catalog.
+func (g Game) Manual() bool { return g.IGDBID == 0 }
+
+// Kind is what an operation did.
+type Kind string
+
+// The kinds of operation. Each names the table of the operation's target.
+const (
+	ManualGameCreated   Kind = "manual_game_created"   // games
+	CatalogGameCreated  Kind = "catalog_game_created"  // games
+	LibraryEntryCreated Kind = "library_entry_created" // library_entries
+	PlayLaterCreated    Kind = "play_later_created"    // play_later_entries
+)
+
+// Operation is a change recorded in the diary.
+type Operation struct {
+	Kind      Kind
+	TargetID  int64
+	GameTitle string
+}
+
+// operationData is what an operation stores besides its kind and target.
+type operationData struct {
+	GameTitle string `json:"game_title"`
+}
+
+// Diary runs the operations. Each works in the caller's transaction, which must
+// be rolled back when it fails, and returns what it recorded: nothing when
+// there was nothing to change.
+type Diary struct {
+	clock clock.Clock
+}
+
+// New returns a Diary.
+func New(c clock.Clock) *Diary { return &Diary{clock: c} }
+
+// FindInLibrary returns the games in the user's library that are one of found or
+// whose title contains title, the former first, up to limit.
+func (d *Diary) FindInLibrary(ctx context.Context, tx pgx.Tx, userID int64, title string, found []catalog.Game, limit int) ([]Game, error) {
+	ids := make([]int64, len(found))
+	for i, g := range found {
+		ids[i] = g.IGDBID
+	}
+	rows, err := db.New(tx).FindLibraryGames(ctx, db.FindLibraryGamesParams{
+		UserID: userID, IgdbIds: ids, Title: title, MaxGames: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find games in library: %w", err)
+	}
+	games := make([]Game, len(rows))
+	for i, r := range rows {
+		games[i] = Game{ID: r.ID, Game: catalog.Game{
+			IGDBID: r.IgdbID.Int64, Title: r.Title, Year: int(r.ReleaseYear.Int32), CoverURL: r.CoverUrl.String,
+		}}
+		if r.Platforms != nil {
+			if err := json.Unmarshal(r.Platforms, &games[i].Platforms); err != nil {
+				return nil, fmt.Errorf("read platforms of game %d: %w", r.ID, err)
+			}
+		}
+	}
+	return games, nil
+}
+
+// PlayLater registers that the user intends to play a game, adding it to the
+// library if needed. A game has at most one active intention.
+func (d *Diary) PlayLater(ctx context.Context, tx pgx.Tx, in Interaction, g Game) ([]Operation, error) {
+	r := &recorder{q: db.New(tx), in: in, now: pgtype.Timestamptz{Time: d.clock.Now(), Valid: true}}
+	entryID, err := r.ensureLibraryEntry(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	id, err := r.q.CreatePlayLaterEntry(ctx, db.CreatePlayLaterEntryParams{LibraryEntryID: entryID, Now: r.now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r.done, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create play later entry: %w", err)
+	}
+	if err := r.record(ctx, PlayLaterCreated, id); err != nil {
+		return nil, err
+	}
+	return r.done, nil
+}
+
+// recorder makes the changes of one operation of the diary and records each.
+type recorder struct {
+	q     *db.Queries
+	in    Interaction
+	now   pgtype.Timestamptz
+	title string // of the game the changes are about
+	done  []Operation
+}
+
+func (r *recorder) record(ctx context.Context, kind Kind, targetID int64) error {
+	data, err := json.Marshal(operationData{GameTitle: r.title})
+	if err != nil {
+		return fmt.Errorf("encode operation: %w", err)
+	}
+	if err := r.q.RecordOperation(ctx, db.RecordOperationParams{
+		UserID: r.in.UserID, UpdateID: r.in.UpdateID, Kind: string(kind), TargetID: targetID, Data: data, Now: r.now,
+	}); err != nil {
+		return fmt.Errorf("record operation: %w", err)
+	}
+	r.done = append(r.done, Operation{Kind: kind, TargetID: targetID, GameTitle: r.title})
+	return nil
+}
+
+// ensureLibraryEntry returns the ID of the library entry of g, creating it and
+// the game when they do not exist.
+func (r *recorder) ensureLibraryEntry(ctx context.Context, g Game) (int64, error) {
+	gameID, err := r.ensureGame(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	id, err := r.q.CreateLibraryEntry(ctx, db.CreateLibraryEntryParams{UserID: r.in.UserID, GameID: gameID, Now: r.now})
+	if err == nil {
+		return id, r.record(ctx, LibraryEntryCreated, id)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		id, err = r.q.GetLibraryEntryID(ctx, db.GetLibraryEntryIDParams{UserID: r.in.UserID, GameID: gameID})
+	}
+	if err != nil {
+		return 0, fmt.Errorf("ensure library entry: %w", err)
+	}
+	return id, nil
+}
+
+func (r *recorder) ensureGame(ctx context.Context, g Game) (int64, error) {
+	row, kind, err := r.findOrCreateGame(ctx, g)
+	if err != nil {
+		return 0, fmt.Errorf("ensure game: %w", err)
+	}
+	r.title = row.Title
+	if kind == "" {
+		return row.ID, nil
+	}
+	return row.ID, r.record(ctx, kind, row.ID)
+}
+
+// findOrCreateGame returns the row of g and, if it had to be created, the kind
+// of operation that was.
+func (r *recorder) findOrCreateGame(ctx context.Context, g Game) (db.Game, Kind, error) {
+	switch {
+	case g.ID != 0:
+		row, err := r.q.GetGame(ctx, g.ID)
+		return row, "", err
+
+	case !g.Manual():
+		var platforms []byte
+		if len(g.Platforms) > 0 {
+			var err error
+			if platforms, err = json.Marshal(g.Platforms); err != nil {
+				return db.Game{}, "", err
+			}
+		}
+		row, err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{
+			IgdbID:      g.IGDBID,
+			Title:       g.Title,
+			CoverUrl:    pgtype.Text{String: g.CoverURL, Valid: g.CoverURL != ""},
+			ReleaseYear: pgtype.Int4{Int32: int32(g.Year), Valid: g.Year != 0},
+			Platforms:   platforms,
+			Now:         r.now,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			row, err = r.q.GetGameByIGDBID(ctx, g.IGDBID)
+			return row, "", err
+		}
+		return row, CatalogGameCreated, err
+
+	default:
+		// The same title typed again is the same game.
+		row, err := r.q.FindManualLibraryGame(ctx, db.FindManualLibraryGameParams{UserID: r.in.UserID, Title: g.Title})
+		if errors.Is(err, pgx.ErrNoRows) {
+			row, err = r.q.CreateManualGame(ctx, db.CreateManualGameParams{Title: g.Title, Now: r.now})
+			return row, ManualGameCreated, err
+		}
+		return row, "", err
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app"
+	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/config"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage"
@@ -60,7 +61,7 @@ func run(log *slog.Logger) error {
 	a, err := app.New(app.Config{
 		AuthorizedTelegramID: cfg.AuthorizedTelegramID,
 		Timezone:             cfg.Timezone,
-	}, pool, transport, clock.Real{}, log)
+	}, pool, transport, catalog.Unconfigured{}, clock.Real{}, log)
 	if err != nil {
 		return err
 	}
