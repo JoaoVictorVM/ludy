@@ -1,0 +1,12 @@
+-- name: AddOutboxMessage :exec
+INSERT INTO outbox_messages (chat_id, text, created_at)
+VALUES (@chat_id, @text, @created_at);
+
+-- name: NextOutboxMessage :one
+SELECT * FROM outbox_messages
+WHERE chat_id = @chat_id
+ORDER BY id
+LIMIT 1;
+
+-- name: DeleteOutboxMessage :exec
+DELETE FROM outbox_messages WHERE id = @id;
