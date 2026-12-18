@@ -4,26 +4,32 @@ package telegramtest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
-// Message is a message the bot sent through the fake transport.
+// Message is a message the bot sent, or what an edit turned it into.
 type Message struct {
-	ChatID int64
-	Text   string
+	ID      int64
+	ChatID  int64
+	Text    string
+	Buttons [][]telegram.Button
 }
 
 // Fake is a telegram.Transport whose updates are delivered by the test and
-// whose sent messages are captured.
+// whose sent messages, edits and answers to taps are captured.
 type Fake struct {
-	mu      sync.Mutex
-	handler telegram.Handler
-	ready   chan struct{}
-	once    sync.Once
-	sent    []Message
-	fails   []error
+	mu       sync.Mutex
+	handler  telegram.Handler
+	ready    chan struct{}
+	once     sync.Once
+	sent     []Message
+	edited   []Message
+	answered []string
+	fails    []error
 }
 
 // New returns a Fake transport.
@@ -47,17 +53,88 @@ func (f *Fake) FailSends(errs ...error) {
 }
 
 // Send records the message, unless FailSends made it fail.
-func (f *Fake) Send(_ context.Context, chatID int64, text string) error {
+func (f *Fake) Send(_ context.Context, chatID int64, m telegram.Message) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.fails) > 0 {
 		err := f.fails[0]
 		f.fails = f.fails[1:]
+		return 0, err
+	}
+	id := int64(len(f.sent) + 1)
+	f.sent = append(f.sent, Message{ID: id, ChatID: chatID, Text: m.Text, Buttons: m.Buttons})
+	return id, nil
+}
+
+// Edit records the message as edited.
+func (f *Fake) Edit(_ context.Context, chatID, messageID int64, m telegram.Message) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.current(chatID, messageID); err != nil {
 		return err
 	}
-	f.sent = append(f.sent, Message{ChatID: chatID, Text: text})
+	f.edited = append(f.edited, Message{ID: messageID, ChatID: chatID, Text: m.Text, Buttons: m.Buttons})
 	return nil
 }
+
+// RemoveButtons records the message as edited to have no buttons.
+func (f *Fake) RemoveButtons(_ context.Context, chatID, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := f.current(chatID, messageID)
+	if err != nil {
+		return err
+	}
+	m.Buttons = nil
+	f.edited = append(f.edited, m)
+	return nil
+}
+
+// AnswerTap records the answer to a tap.
+func (f *Fake) AnswerTap(_ context.Context, tapID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answered = append(f.answered, tapID)
+	return nil
+}
+
+// current returns a message as the chat shows it now, its last edit included.
+// The caller holds f.mu.
+func (f *Fake) current(chatID, messageID int64) (Message, error) {
+	for _, messages := range [][]Message{f.edited, f.sent} {
+		for _, m := range slices.Backward(messages) {
+			if m.ChatID == chatID && m.ID == messageID {
+				return m, nil
+			}
+		}
+	}
+	return Message{}, fmt.Errorf("%w: no message %d in chat %d", telegram.ErrRejected, messageID, chatID)
+}
+
+// Tap makes senderID tap the button labeled label of a message the bot sent to
+// a private chat, and waits for the bot to handle it. It fails if the message
+// does not show that button now. Tapping again with the same updateID is
+// Telegram delivering the same tap twice.
+func (f *Fake) Tap(ctx context.Context, updateID, senderID int64, m Message, label string) error {
+	f.mu.Lock()
+	shown, err := f.current(m.ChatID, m.ID)
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, b := range slices.Concat(shown.Buttons...) {
+		if b.Text == label {
+			return f.Deliver(ctx, telegram.Update{
+				ID: updateID, ChatID: m.ChatID, SenderID: senderID, Private: true,
+				Tap: &telegram.Tap{ID: TapID(updateID), Data: b.Data, MessageID: m.ID},
+			})
+		}
+	}
+	return fmt.Errorf("telegramtest: message %d has no button %q", m.ID, label)
+}
+
+// TapID returns the ID of the tap delivered in an update.
+func TapID(updateID int64) string { return fmt.Sprintf("tap-%d", updateID) }
 
 // Deliver hands u to the running handler and waits for it to finish. It
 // blocks until Run has been called or ctx is canceled.
@@ -84,4 +161,18 @@ func (f *Fake) Sent() []Message {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Message(nil), f.sent...)
+}
+
+// Edited returns what each edit so far turned its message into.
+func (f *Fake) Edited() []Message {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Message(nil), f.edited...)
+}
+
+// Answered returns the ID of the tap of each answer so far.
+func (f *Fake) Answered() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.answered...)
 }
