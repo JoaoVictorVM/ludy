@@ -29,7 +29,7 @@ const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o
 
 // Outbox stores replies to send after the transaction that writes them commits.
 type Outbox interface {
-	Add(ctx context.Context, tx pgx.Tx, chatID int64, text string) error
+	Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Message) error
 }
 
 // TapAnswerer tells Telegram that a tap was handled.
@@ -88,7 +88,7 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		if u.Tap != nil {
 			return nil // no message offers buttons yet
 		}
-		return h.outbox.Add(ctx, tx, u.ChatID, answer(u.Text))
+		return h.outbox.Add(ctx, tx, u.ChatID, telegram.Message{Text: answer(u.Text)})
 	})
 	if err != nil {
 		return fmt.Errorf("process update: %w", err)

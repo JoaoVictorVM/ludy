@@ -13,6 +13,7 @@ type OutboxMessage struct {
 	ChatID    int64
 	Text      string
 	CreatedAt pgtype.Timestamptz
+	Buttons   []byte
 }
 
 type ProcessedUpdate struct {
