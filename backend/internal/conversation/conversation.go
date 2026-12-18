@@ -14,15 +14,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
+	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
+	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
 // Greeting is the answer to /start.
-const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Ainda estou em construção: em breve você vai poder registrar seus jogos por aqui."
+const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você quer jogar, ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
-const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/ajuda - mostra esta lista"
+const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/ajuda - mostra esta lista"
 
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
@@ -47,13 +49,14 @@ type Handler struct {
 	pool         *pgxpool.Pool
 	outbox       Outbox
 	taps         TapAnswerer
+	registration *registration.Workflow
 	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, c clock.Clock, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, clock: c, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, r *registration.Workflow, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, registration: r, clock: c, log: log}
 }
 
 // Handle processes one update, at most once: an update Telegram delivers again
@@ -85,10 +88,11 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 			repeated = true
 			return nil
 		}
-		if u.Tap != nil {
-			return nil // no message offers buttons yet
+		reply, err := h.reply(ctx, tx, u)
+		if err != nil {
+			return err
 		}
-		return h.outbox.Add(ctx, tx, u.ChatID, telegram.Message{Text: answer(u.Text)})
+		return h.outbox.Add(ctx, tx, u.ChatID, reply)
 	})
 	if err != nil {
 		return fmt.Errorf("process update: %w", err)
@@ -110,16 +114,33 @@ func (h *Handler) answerTap(ctx context.Context, u telegram.Update) {
 	}
 }
 
-// answer returns the reply to a message from the authorized account.
-func answer(text string) string {
-	switch command(text) {
-	case "/start":
-		return Greeting
-	case "/ajuda":
-		return Help
-	default:
-		return NotUnderstood
+// reply does what a message or tap from the authorized account asks and returns
+// the answer.
+func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (telegram.Message, error) {
+	user, err := db.New(tx).GetUserByTelegramID(ctx, u.SenderID)
+	if err != nil {
+		return telegram.Message{}, fmt.Errorf("find user: %w", err)
 	}
+	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID}
+	if u.Tap != nil {
+		return h.registration.Tap(ctx, tx, in, u.Tap.Data)
+	}
+	switch name, argument := command(u.Text); name {
+	case "/start":
+		return telegram.Message{Text: Greeting}, nil
+	case "/ajuda":
+		return telegram.Message{Text: Help}, nil
+	case "/registrar":
+		return h.registration.Start(ctx, tx, in, argument)
+	case "":
+		if strings.TrimSpace(u.Text) == "" {
+			break // not a text message
+		}
+		if m, ok, err := h.registration.Text(ctx, tx, in, u.Text); err != nil || ok {
+			return m, err
+		}
+	}
+	return telegram.Message{Text: NotUnderstood}, nil
 }
 
 // authorized reports whether u comes from the authorized account in a private
@@ -130,12 +151,12 @@ func (h *Handler) authorized(u telegram.Update) bool {
 }
 
 // command returns the bot command at the start of text, without a "@botname"
-// suffix, or "" when text is not a command.
-func command(text string) string {
+// suffix, and the text after it. The name is "" when text is not a command.
+func command(text string) (name, argument string) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
-		return ""
+		return "", ""
 	}
-	name, _, _ := strings.Cut(fields[0], "@")
-	return strings.ToLower(name)
+	name, _, _ = strings.Cut(fields[0], "@")
+	return strings.ToLower(name), strings.Join(fields[1:], " ")
 }

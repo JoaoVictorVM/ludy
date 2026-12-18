@@ -16,9 +16,12 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/conversation"
+	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
+	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
@@ -44,13 +47,14 @@ type App struct {
 	cfg       Config
 	pool      *pgxpool.Pool
 	transport telegram.Transport
+	catalog   catalog.Catalog
 	clock     clock.Clock
 	log       *slog.Logger
 	jobs      *river.Client[pgx.Tx]
 }
 
 // New builds an App.
-func New(cfg Config, pool *pgxpool.Pool, transport telegram.Transport, c clock.Clock, log *slog.Logger) (*App, error) {
+func New(cfg Config, pool *pgxpool.Pool, transport telegram.Transport, games catalog.Catalog, c clock.Clock, log *slog.Logger) (*App, error) {
 	riverCfg := &river.Config{Logger: log, SoftStopTimeout: jobStopTimeout}
 	// A test clock also dates the jobs, so tests decide when a retry is due.
 	if tg, ok := c.(rivertype.TimeGenerator); ok {
@@ -66,7 +70,7 @@ func New(cfg Config, pool *pgxpool.Pool, transport telegram.Transport, c clock.C
 	if err != nil {
 		return nil, fmt.Errorf("create job client: %w", err)
 	}
-	return &App{cfg: cfg, pool: pool, transport: transport, clock: c, log: log, jobs: jobs}, nil
+	return &App{cfg: cfg, pool: pool, transport: transport, catalog: games, clock: c, log: log, jobs: jobs}, nil
 }
 
 // Run registers the authorized user and serves updates and jobs until ctx is
@@ -82,7 +86,8 @@ func (a *App) Run(ctx context.Context) error {
 		}
 		defer func() { <-a.jobs.Stopped() }()
 	}
-	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, a.clock, a.log)
+	registrar := registration.New(a.catalog, diary.New(a.clock), a.clock)
+	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
 

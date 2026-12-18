@@ -199,8 +199,8 @@ func TestRepeatedTapIsProcessedOnceAndAlwaysAnswered(t *testing.T) {
 	if answered := bot.Telegram.Answered(); !slices.Equal(answered, []string{tap, tap}) {
 		t.Errorf("answered taps %v, want %s twice", answered, tap)
 	}
-	if sent := bot.Sent(); len(sent) != 1 {
-		t.Errorf("a tap was replied to as if it were a message: %+v", sent[1:])
+	if replies := bot.Sent()[1:]; len(replies) != 1 {
+		t.Errorf("bot replied %d times to a repeated tap, want once: %+v", len(replies), replies)
 	}
 }
 

@@ -170,6 +170,14 @@ func (f *Fake) Deliver(ctx context.Context, u telegram.Update) error {
 // Running returns a channel closed once Run has started delivering updates.
 func (f *Fake) Running() <-chan struct{} { return f.ready }
 
+// Restore puts messages in the chats as if already sent, for a bot that
+// restarts with a new Fake.
+func (f *Fake) Restore(sent []Message) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, sent...)
+}
+
 // Sent returns the messages sent so far.
 func (f *Fake) Sent() []Message {
 	f.mu.Lock()
