@@ -61,11 +61,12 @@ type operationData struct {
 // be rolled back when it fails, and returns what it recorded: nothing when
 // there was nothing to change.
 type Diary struct {
-	clock clock.Clock
+	catalog catalog.Catalog
+	clock   clock.Clock
 }
 
-// New returns a Diary.
-func New(c clock.Clock) *Diary { return &Diary{clock: c} }
+// New returns a Diary taking what it stores about new games from games.
+func New(games catalog.Catalog, c clock.Clock) *Diary { return &Diary{catalog: games, clock: c} }
 
 // FindInLibrary returns the games in the user's library that are one of found or
 // whose title contains title, the former first, up to limit.
@@ -97,7 +98,7 @@ func (d *Diary) FindInLibrary(ctx context.Context, tx pgx.Tx, userID int64, titl
 // PlayLater registers that the user intends to play a game, adding it to the
 // library if needed. A game has at most one active intention.
 func (d *Diary) PlayLater(ctx context.Context, tx pgx.Tx, in Interaction, g Game) ([]Operation, error) {
-	r := &recorder{q: db.New(tx), in: in, now: pgtype.Timestamptz{Time: d.clock.Now(), Valid: true}}
+	r := &recorder{catalog: d.catalog, q: db.New(tx), in: in, now: pgtype.Timestamptz{Time: d.clock.Now(), Valid: true}}
 	entryID, err := r.ensureLibraryEntry(ctx, g)
 	if err != nil {
 		return nil, err
@@ -117,11 +118,12 @@ func (d *Diary) PlayLater(ctx context.Context, tx pgx.Tx, in Interaction, g Game
 
 // recorder makes the changes of one operation of the diary and records each.
 type recorder struct {
-	q     *db.Queries
-	in    Interaction
-	now   pgtype.Timestamptz
-	title string // of the game the changes are about
-	done  []Operation
+	catalog catalog.Catalog
+	q       *db.Queries
+	in      Interaction
+	now     pgtype.Timestamptz
+	title   string // of the game the changes are about
+	done    []Operation
 }
 
 func (r *recorder) record(ctx context.Context, kind Kind, targetID int64) error {
@@ -179,26 +181,12 @@ func (r *recorder) findOrCreateGame(ctx context.Context, g Game) (db.Game, Kind,
 		return row, "", err
 
 	case !g.Manual():
-		var platforms []byte
-		if len(g.Platforms) > 0 {
-			var err error
-			if platforms, err = json.Marshal(g.Platforms); err != nil {
-				return db.Game{}, "", err
-			}
-		}
-		row, err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{
-			IgdbID:      g.IGDBID,
-			Title:       g.Title,
-			CoverUrl:    pgtype.Text{String: g.CoverURL, Valid: g.CoverURL != ""},
-			ReleaseYear: pgtype.Int4{Int32: int32(g.Year), Valid: g.Year != 0},
-			Platforms:   platforms,
-			Now:         r.now,
-		})
+		row, err := r.q.GetGameByIGDBID(ctx, g.IGDBID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			row, err = r.q.GetGameByIGDBID(ctx, g.IGDBID)
-			return row, "", err
+			row, err = r.createCatalogGame(ctx, g.Game)
+			return row, CatalogGameCreated, err
 		}
-		return row, CatalogGameCreated, err
+		return row, "", err
 
 	default:
 		// The same title typed again is the same game.
@@ -209,4 +197,61 @@ func (r *recorder) findOrCreateGame(ctx context.Context, g Game) (db.Game, Kind,
 		}
 		return row, "", err
 	}
+}
+
+// createCatalogGame stores what the catalog tells about g, or what is already
+// known from the search when it is unavailable.
+//
+// shortcut: the catalog is asked with the update's transaction open, upgrade
+// when more than one user shares the bot.
+func (r *recorder) createCatalogGame(ctx context.Context, g catalog.Game) (db.Game, error) {
+	details := catalog.Details{Game: g}
+	var obtainedAt pgtype.Timestamptz
+	found, err := r.catalog.Details(ctx, []int64{g.IGDBID})
+	if err != nil && !errors.Is(err, catalog.ErrUnavailable) {
+		return db.Game{}, err
+	}
+	if len(found) > 0 {
+		details = found[0]
+		if err == nil {
+			obtainedAt = r.now
+		}
+	}
+
+	row, err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{
+		IgdbID:            details.IGDBID,
+		Title:             details.Title,
+		Description:       pgtype.Text{String: details.Description, Valid: details.Description != ""},
+		CoverUrl:          pgtype.Text{String: details.CoverURL, Valid: details.CoverURL != ""},
+		ReleaseYear:       pgtype.Int4{Int32: int32(details.Year), Valid: details.Year != 0},
+		Genres:            jsonList(details.Genres),
+		Themes:            jsonList(details.Themes),
+		Platforms:         jsonList(details.Platforms),
+		MetadataUpdatedAt: obtainedAt,
+		Now:               r.now,
+	})
+	if err != nil {
+		return db.Game{}, err
+	}
+	for _, e := range details.CompletionEstimates {
+		if err := r.q.CreateIGDBCompletionEstimate(ctx, db.CreateIGDBCompletionEstimateParams{
+			GameID:          row.ID,
+			Mode:            string(e.Mode),
+			DurationSeconds: int64(e.Duration.Seconds()),
+			Submissions:     pgtype.Int4{Int32: int32(e.Submissions), Valid: e.Submissions != 0},
+			UpdatedAt:       pgtype.Timestamptz{Time: e.UpdatedAt, Valid: !e.UpdatedAt.IsZero()},
+		}); err != nil {
+			return db.Game{}, fmt.Errorf("store completion estimate: %w", err)
+		}
+	}
+	return row, nil
+}
+
+// jsonList encodes list, or returns nil, stored as null, when it is empty.
+func jsonList(list []string) []byte {
+	if len(list) == 0 {
+		return nil
+	}
+	data, _ := json.Marshal(list) // strings always encode
+	return data
 }

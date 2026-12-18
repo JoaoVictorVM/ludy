@@ -11,30 +11,61 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createIGDBCompletionEstimate = `-- name: CreateIGDBCompletionEstimate :exec
+INSERT INTO game_completion_estimates (game_id, mode, source, duration_seconds, submissions, updated_at)
+VALUES ($1, $2, 'igdb', $3, $4, $5)
+`
+
+type CreateIGDBCompletionEstimateParams struct {
+	GameID          int64
+	Mode            string
+	DurationSeconds int64
+	Submissions     pgtype.Int4
+	UpdatedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) CreateIGDBCompletionEstimate(ctx context.Context, arg CreateIGDBCompletionEstimateParams) error {
+	_, err := q.db.Exec(ctx, createIGDBCompletionEstimate,
+		arg.GameID,
+		arg.Mode,
+		arg.DurationSeconds,
+		arg.Submissions,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
 const createIGDBGame = `-- name: CreateIGDBGame :one
-INSERT INTO games (source, igdb_id, title, cover_url, release_year, platforms, metadata_updated_at, created_at)
-VALUES ('igdb', $1::bigint, $2, $3, $4, $5, $6, $6)
-ON CONFLICT (igdb_id) DO NOTHING
+INSERT INTO games (source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at)
+VALUES ('igdb', $1::bigint, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING id, source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at
 `
 
 type CreateIGDBGameParams struct {
-	IgdbID      int64
-	Title       string
-	CoverUrl    pgtype.Text
-	ReleaseYear pgtype.Int4
-	Platforms   []byte
-	Now         pgtype.Timestamptz
+	IgdbID            int64
+	Title             string
+	Description       pgtype.Text
+	CoverUrl          pgtype.Text
+	ReleaseYear       pgtype.Int4
+	Genres            []byte
+	Themes            []byte
+	Platforms         []byte
+	MetadataUpdatedAt pgtype.Timestamptz
+	Now               pgtype.Timestamptz
 }
 
-// Returns no row when the game already exists.
+// metadata_updated_at is null when the catalog could not tell everything.
 func (q *Queries) CreateIGDBGame(ctx context.Context, arg CreateIGDBGameParams) (Game, error) {
 	row := q.db.QueryRow(ctx, createIGDBGame,
 		arg.IgdbID,
 		arg.Title,
+		arg.Description,
 		arg.CoverUrl,
 		arg.ReleaseYear,
+		arg.Genres,
+		arg.Themes,
 		arg.Platforms,
+		arg.MetadataUpdatedAt,
 		arg.Now,
 	)
 	var i Game

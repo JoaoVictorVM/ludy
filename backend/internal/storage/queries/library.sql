@@ -29,11 +29,14 @@ VALUES ('manual', @title, @now)
 RETURNING *;
 
 -- name: CreateIGDBGame :one
--- Returns no row when the game already exists.
-INSERT INTO games (source, igdb_id, title, cover_url, release_year, platforms, metadata_updated_at, created_at)
-VALUES ('igdb', @igdb_id::bigint, @title, @cover_url, @release_year, @platforms, @now, @now)
-ON CONFLICT (igdb_id) DO NOTHING
+-- metadata_updated_at is null when the catalog could not tell everything.
+INSERT INTO games (source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at)
+VALUES ('igdb', @igdb_id::bigint, @title, @description, @cover_url, @release_year, @genres, @themes, @platforms, @metadata_updated_at, @now)
 RETURNING *;
+
+-- name: CreateIGDBCompletionEstimate :exec
+INSERT INTO game_completion_estimates (game_id, mode, source, duration_seconds, submissions, updated_at)
+VALUES (@game_id, @mode, 'igdb', @duration_seconds, @submissions, @updated_at);
 
 -- name: CreateLibraryEntry :one
 -- Returns no row when the game is already in the library.
