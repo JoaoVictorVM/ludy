@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,27 +32,41 @@ type Outbox interface {
 	Add(ctx context.Context, tx pgx.Tx, chatID int64, text string) error
 }
 
+// TapAnswerer tells Telegram that a tap was handled.
+type TapAnswerer interface {
+	AnswerTap(ctx context.Context, tapID string) error
+}
+
+// answerTapTimeout bounds the answer to a tap, which holds up the next updates.
+// It fits in the time the bot has to finish an update when stopping.
+const answerTapTimeout = 5 * time.Second
+
 // Handler answers updates from the authorized account and ignores everyone else.
 type Handler struct {
 	authorizedID int64
 	pool         *pgxpool.Pool
 	outbox       Outbox
+	taps         TapAnswerer
 	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, c clock.Clock, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, clock: c, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, clock: c, log: log}
 }
 
 // Handle processes one update, at most once: an update Telegram delivers again
-// is discarded.
+// is discarded. Every tap from the authorized account is answered, even when it
+// is repeated or fails, so that its button does not stay loading.
 func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 	if !h.authorized(u) {
 		// Metadata only: the content of strangers' messages is never logged or stored.
 		h.log.Info("ignored update from unauthorized sender", "update_id", u.ID, "sender_id", u.SenderID, "private", u.Private)
 		return nil
+	}
+	if u.Tap != nil {
+		defer h.answerTap(ctx, u)
 	}
 
 	// Everything an update writes, its reply included, goes in this
@@ -70,6 +85,9 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 			repeated = true
 			return nil
 		}
+		if u.Tap != nil {
+			return nil // no message offers buttons yet
+		}
 		return h.outbox.Add(ctx, tx, u.ChatID, answer(u.Text))
 	})
 	if err != nil {
@@ -79,6 +97,17 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		h.log.Info("discarded repeated update", "update_id", u.ID)
 	}
 	return nil
+}
+
+// answerTap answers the tap in u. A failure is only logged: it must not change
+// the outcome of the update, and the button stops loading by itself after a
+// while.
+func (h *Handler) answerTap(ctx context.Context, u telegram.Update) {
+	ctx, cancel := context.WithTimeout(ctx, answerTapTimeout)
+	defer cancel()
+	if err := h.taps.AnswerTap(ctx, u.Tap.ID); err != nil {
+		h.log.Warn("could not answer a tap", "update_id", u.ID, "error", err)
+	}
 }
 
 // answer returns the reply to a message from the authorized account.

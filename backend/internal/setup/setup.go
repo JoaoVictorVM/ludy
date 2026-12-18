@@ -326,7 +326,7 @@ func (a *assistant) waitSenders(ctx context.Context, bot *telegram.BotAPI) (foun
 	})
 	// Run only ends with waitCtx, so its error says nothing else.
 	_ = bot.Run(waitCtx, func(_ context.Context, u telegram.Update) error {
-		if !u.Private || slices.ContainsFunc(found, func(s account) bool { return s.id == u.SenderID }) {
+		if !u.Private || u.Tap != nil || slices.ContainsFunc(found, func(s account) bool { return s.id == u.SenderID }) {
 			return nil
 		}
 		if len(found) == 0 {

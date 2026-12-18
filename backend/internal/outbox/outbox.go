@@ -72,7 +72,7 @@ func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, text string) 
 
 // Sender sends messages to Telegram.
 type Sender interface {
-	Send(ctx context.Context, chatID int64, text string) error
+	Send(ctx context.Context, chatID int64, m telegram.Message) (int64, error)
 }
 
 // Worker sends the pending messages of a chat, oldest first.
@@ -105,7 +105,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		if err != nil {
 			return fmt.Errorf("read outbox: %w", err)
 		}
-		sendErr := w.sender.Send(ctx, msg.ChatID, msg.Text)
+		_, sendErr := w.sender.Send(ctx, msg.ChatID, telegram.Message{Text: msg.Text})
 		lastAttempt := job.Attempt >= job.MaxAttempts
 		switch {
 		case errors.Is(sendErr, telegram.ErrRejected):

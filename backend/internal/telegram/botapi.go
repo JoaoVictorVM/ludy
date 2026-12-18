@@ -48,7 +48,7 @@ func NewBotAPIAt(ctx context.Context, serverURL, token string, log *slog.Logger)
 		// time, in the order Telegram sent them.
 		bot.WithWorkers(1),
 		bot.WithNotAsyncHandlers(),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateCallbackQuery}),
 		bot.WithShutdownGrace(shutdownGrace),
 		bot.WithSkipGetMe(), // checked below, with retries
 		bot.WithErrorsHandler(func(err error) {
@@ -95,9 +95,46 @@ func (t *BotAPI) Run(ctx context.Context, h Handler) error {
 }
 
 // Send sends a plain-text message to a chat.
-func (t *BotAPI) Send(ctx context.Context, chatID int64, text string) error {
-	_, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: text})
+func (t *BotAPI) Send(ctx context.Context, chatID int64, m Message) (int64, error) {
+	sent, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: m.Text, ReplyMarkup: keyboard(m.Buttons)})
+	if err != nil {
+		return 0, markRejected(err)
+	}
+	return int64(sent.ID), nil
+}
+
+// Edit replaces the text and the buttons of a message.
+func (t *BotAPI) Edit(ctx context.Context, chatID, messageID int64, m Message) error {
+	_, err := t.bot.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID: chatID, MessageID: int(messageID), Text: m.Text, ReplyMarkup: keyboard(m.Buttons),
+	})
 	return markRejected(err)
+}
+
+// RemoveButtons removes the buttons of a message.
+func (t *BotAPI) RemoveButtons(ctx context.Context, chatID, messageID int64) error {
+	_, err := t.bot.EditMessageReplyMarkup(ctx, &bot.EditMessageReplyMarkupParams{ChatID: chatID, MessageID: int(messageID)})
+	return markRejected(err)
+}
+
+// AnswerTap answers the callback query of a tap.
+func (t *BotAPI) AnswerTap(ctx context.Context, tapID string) error {
+	_, err := t.bot.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: tapID})
+	return markRejected(err)
+}
+
+// keyboard returns the inline keyboard with buttons, or nil without any.
+func keyboard(buttons [][]Button) models.ReplyMarkup {
+	if len(buttons) == 0 {
+		return nil
+	}
+	rows := make([][]models.InlineKeyboardButton, len(buttons))
+	for i, row := range buttons {
+		for _, b := range row {
+			rows[i] = append(rows[i], models.InlineKeyboardButton{Text: b.Text, CallbackData: b.Data})
+		}
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 // markRejected adds ErrRejected to the errors that repeating a request cannot fix.
@@ -126,17 +163,44 @@ func (t *BotAPI) dispatch(ctx context.Context, _ *bot.Bot, raw *models.Update) {
 // fromModel reduces a Telegram update to an Update. Updates without a message
 // or without a sender are not for Ludy.
 func fromModel(raw *models.Update) (Update, bool) {
-	if raw == nil || raw.Message == nil || raw.Message.From == nil {
+	switch {
+	case raw == nil:
+		return Update{}, false
+	case raw.CallbackQuery != nil:
+		return fromCallbackQuery(raw.ID, raw.CallbackQuery)
+	case raw.Message == nil || raw.Message.From == nil:
 		return Update{}, false
 	}
-	m := raw.Message
+	u := newUpdate(raw.ID, raw.Message.Chat, *raw.Message.From)
+	u.Text = raw.Message.Text
+	return u, true
+}
+
+// fromCallbackQuery reduces a tap to an Update. Only messages sent through
+// inline mode, which Ludy does not use, come without the message tapped.
+func fromCallbackQuery(updateID int64, q *models.CallbackQuery) (Update, bool) {
+	var chat models.Chat
+	var messageID int
+	switch {
+	case q.Message.Message != nil:
+		chat, messageID = q.Message.Message.Chat, q.Message.Message.ID
+	case q.Message.InaccessibleMessage != nil: // too old
+		chat, messageID = q.Message.InaccessibleMessage.Chat, q.Message.InaccessibleMessage.MessageID
+	default:
+		return Update{}, false
+	}
+	u := newUpdate(updateID, chat, q.From)
+	u.Tap = &Tap{ID: q.ID, Data: q.Data, MessageID: int64(messageID)}
+	return u, true
+}
+
+func newUpdate(id int64, chat models.Chat, from models.User) Update {
 	return Update{
-		ID:             raw.ID,
-		ChatID:         m.Chat.ID,
-		SenderID:       m.From.ID,
-		SenderUsername: m.From.Username,
-		SenderName:     strings.TrimSpace(m.From.FirstName + " " + m.From.LastName),
-		Private:        m.Chat.Type == models.ChatTypePrivate,
-		Text:           m.Text,
-	}, true
+		ID:             id,
+		ChatID:         chat.ID,
+		SenderID:       from.ID,
+		SenderUsername: from.Username,
+		SenderName:     strings.TrimSpace(from.FirstName + " " + from.LastName),
+		Private:        chat.Type == models.ChatTypePrivate,
+	}
 }

@@ -4,35 +4,73 @@ package telegram
 
 import "context"
 
-// Update is an incoming Telegram message, reduced to what Ludy uses.
+// Update is an incoming Telegram message or a tap on a button, reduced to what
+// Ludy uses.
 type Update struct {
 	// ID is Telegram's update_id.
 	ID int64
-	// ChatID identifies the chat the message was sent in.
+	// ChatID identifies the chat of the message sent, or of the one tapped.
 	ChatID int64
-	// SenderID identifies the Telegram account that sent the message.
+	// SenderID identifies the Telegram account that sent the message or tapped.
 	SenderID int64
 	// SenderUsername is the sender's unique username, without "@"; may be empty.
 	SenderUsername string
 	// SenderName is the name the sender chose. It is not unique and can hold any
 	// character.
 	SenderName string
-	// Private reports whether the message came from a one-to-one chat with the bot.
+	// Private reports whether the chat is a one-to-one chat with the bot.
 	Private bool
-	// Text is the message text; empty for non-text messages.
+	// Text is the message text; empty for non-text messages and taps.
 	Text string
+	// Tap is set when the update is a tap on a button instead of a message.
+	Tap *Tap
+}
+
+// Tap is a tap on a button of a message the bot sent.
+type Tap struct {
+	// ID identifies the tap in AnswerTap.
+	ID string
+	// Data is the data of the button tapped.
+	Data string
+	// MessageID identifies the message with the button, in the update's chat.
+	MessageID int64
+}
+
+// Message is a text message from the bot.
+type Message struct {
+	Text string
+	// Buttons are the rows of buttons shown below the text; may be empty.
+	Buttons [][]Button
+}
+
+// Button is a button below a message.
+type Button struct {
+	// Text is the label the user sees.
+	Text string
+	// Data comes back in the tap. Telegram takes from 1 to 64 bytes.
+	Data string
 }
 
 // Handler processes one update. Updates are delivered one at a time, in the
 // order Telegram sent them.
 type Handler func(ctx context.Context, u Update) error
 
-// Transport receives updates and sends messages.
+// Transport receives updates, sends and edits messages and answers taps. The
+// requests are attempted once, and one Telegram refuses returns ErrRejected.
 type Transport interface {
 	// Run delivers updates to h until ctx is canceled. It then lets the update in
 	// progress finish before returning, with a context that is still usable.
 	Run(ctx context.Context, h Handler) error
-	// Send makes one attempt to send a text message to a chat; the outbox tries
-	// again after temporary failures. A refused message returns ErrRejected.
-	Send(ctx context.Context, chatID int64, text string) error
+	// Send sends a message to a chat and returns the message's ID. The outbox
+	// tries again after temporary failures.
+	Send(ctx context.Context, chatID int64, m Message) (int64, error)
+	// Edit replaces the text and the buttons of a message the bot sent. Without
+	// buttons in m, the message loses the ones it had.
+	Edit(ctx context.Context, chatID, messageID int64, m Message) error
+	// RemoveButtons removes the buttons of a message the bot sent, keeping its
+	// text.
+	RemoveButtons(ctx context.Context, chatID, messageID int64) error
+	// AnswerTap tells Telegram the tap was handled, so that the button stops
+	// showing as loading.
+	AnswerTap(ctx context.Context, tapID string) error
 }

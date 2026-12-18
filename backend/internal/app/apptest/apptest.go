@@ -5,11 +5,12 @@
 package apptest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,11 +39,30 @@ type Bot struct {
 	Pool     *pgxpool.Pool
 	Queries  *db.Queries
 	Config   app.Config
+	Log      *Log
 
 	ctx       context.Context
 	stop      func()
 	jobs      *rivertest.Worker[outbox.Args, pgx.Tx]
 	jobClient *river.Client[pgx.Tx]
+}
+
+// Log holds what the bot has logged.
+type Log struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *Log) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *Log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // Option customizes the bot under test.
@@ -71,7 +91,8 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 	}
 	fake := telegramtest.New()
 	clk := clock.NewFake(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logged := &Log{}
+	log := slog.New(slog.NewTextHandler(logged, nil))
 	a, err := app.New(cfg, pool, fake, clk, log)
 	if err != nil {
 		t.Fatalf("build bot: %v", err)
@@ -103,7 +124,7 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		t.Fatalf("bot failed to start: %v", err)
 	}
 
-	b := &Bot{Telegram: fake, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, ctx: ctx, stop: stop}
+	b := &Bot{Telegram: fake, Clock: clk, Pool: pool, Queries: db.New(pool), Config: cfg, Log: logged, ctx: ctx, stop: stop}
 	if cfg.ManualJobs {
 		// The worker reads the fake clock, so retries are scheduled in fake time.
 		riverCfg := &river.Config{Test: river.TestConfig{Time: clk}}
@@ -125,6 +146,18 @@ func (b *Bot) Send(t *testing.T, u telegram.Update) {
 	t.Helper()
 	if err := b.Telegram.Deliver(b.ctx, u); err != nil {
 		t.Fatalf("handle update %d: %v", u.ID, err)
+	}
+	if b.jobs != nil {
+		b.RunDueJobs(t)
+	}
+}
+
+// Tap makes senderID tap a button of a message the bot sent, as
+// telegramtest.Fake.Tap does, and then runs the jobs already due.
+func (b *Bot) Tap(t *testing.T, updateID, senderID int64, m telegramtest.Message, label string) {
+	t.Helper()
+	if err := b.Telegram.Tap(b.ctx, updateID, senderID, m, label); err != nil {
+		t.Fatalf("tap %q in update %d: %v", label, updateID, err)
 	}
 	if b.jobs != nil {
 		b.RunDueJobs(t)
