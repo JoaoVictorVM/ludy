@@ -258,6 +258,23 @@ func TestAccountIsChosenWhenSeveralWrote(t *testing.T) {
 	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n")
 }
 
+func TestTapOnAButtonIsNotTakenForAMessage(t *testing.T) {
+	t.Parallel()
+	telegram := &fakeTelegram{updates: []string{
+		`{"update_id":1,"callback_query":{"id":"1","from":{"id":2002,"first_name":"Estranho"},"data":"x","message":{"message_id":1,"date":0,"chat":{"id":2002,"type":"private"}}}}`,
+	}}
+	telegram.message(1001, `"first_name":"João"`)
+
+	shown, envFile, err := run(t, telegram, answers(validToken, "s", ""))
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, shown)
+	}
+	if strings.Contains(shown, "Estranho") {
+		t.Errorf("offered an account that only tapped a button:\n%s", shown)
+	}
+	wantContains(t, readEnv(t, envFile), "LUDY_AUTHORIZED_TELEGRAM_ID=1001\n")
+}
+
 func TestAccountsThatAreNotTheInstallersAreSkipped(t *testing.T) {
 	t.Parallel()
 	for name, strangers := range map[string][]int64{"one": {2002}, "several": {2002, 3003}} {
