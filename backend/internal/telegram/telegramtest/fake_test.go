@@ -3,6 +3,7 @@ package telegramtest_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
@@ -43,8 +44,13 @@ func TestEditedMessageShowsItsNewButtonsOnly(t *testing.T) {
 		t.Error("tapped a button after all were removed")
 	}
 
-	if len(tapped) != 1 || tapped[0] != "p:1" {
-		t.Errorf("delivered taps %v, want only p:1", tapped)
+	// Telegram can deliver a tap again after the bot has edited the message.
+	if err := fake.Tap(ctx, 2, 1, message, "Anterior"); err != nil {
+		t.Errorf("deliver a tap again: %v", err)
+	}
+
+	if !slices.Equal(tapped, []string{"p:1", "p:1"}) {
+		t.Errorf("delivered taps %v, want p:1 twice", tapped)
 	}
 	edited := fake.Edited()
 	if len(edited) != 2 || len(edited[0].Buttons) != 1 || edited[1].Text != "Página 2" || edited[1].Buttons != nil {

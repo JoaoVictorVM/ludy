@@ -29,11 +29,12 @@ type Fake struct {
 	sent     []Message
 	edited   []Message
 	answered []string
+	taps     map[int64]telegram.Update // delivered, by update ID
 	fails    []error
 }
 
 // New returns a Fake transport.
-func New() *Fake { return &Fake{ready: make(chan struct{})} }
+func New() *Fake { return &Fake{ready: make(chan struct{}), taps: map[int64]telegram.Update{}} }
 
 // Run registers h and blocks until ctx is canceled.
 func (f *Fake) Run(ctx context.Context, h telegram.Handler) error {
@@ -114,23 +115,36 @@ func (f *Fake) current(chatID, messageID int64) (Message, error) {
 // Tap makes senderID tap the button labeled label of a message the bot sent to
 // a private chat, and waits for the bot to handle it. It fails if the message
 // does not show that button now. Tapping again with the same updateID is
-// Telegram delivering the same tap twice.
+// Telegram delivering the same tap twice, whatever the message shows by then.
 func (f *Fake) Tap(ctx context.Context, updateID, senderID int64, m Message, label string) error {
-	f.mu.Lock()
-	shown, err := f.current(m.ChatID, m.ID)
-	f.mu.Unlock()
+	u, err := f.tapUpdate(updateID, senderID, m, label)
 	if err != nil {
 		return err
 	}
+	return f.Deliver(ctx, u)
+}
+
+func (f *Fake) tapUpdate(updateID, senderID int64, m Message, label string) (telegram.Update, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.taps[updateID]; ok {
+		return u, nil
+	}
+	shown, err := f.current(m.ChatID, m.ID)
+	if err != nil {
+		return telegram.Update{}, err
+	}
 	for _, b := range slices.Concat(shown.Buttons...) {
 		if b.Text == label {
-			return f.Deliver(ctx, telegram.Update{
+			u := telegram.Update{
 				ID: updateID, ChatID: m.ChatID, SenderID: senderID, Private: true,
 				Tap: &telegram.Tap{ID: TapID(updateID), Data: b.Data, MessageID: m.ID},
-			})
+			}
+			f.taps[updateID] = u
+			return u, nil
 		}
 	}
-	return fmt.Errorf("telegramtest: message %d has no button %q", m.ID, label)
+	return telegram.Update{}, fmt.Errorf("telegramtest: message %d has no button %q", m.ID, label)
 }
 
 // TapID returns the ID of the tap delivered in an update.
