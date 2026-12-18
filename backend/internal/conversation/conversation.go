@@ -99,8 +99,9 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 	return nil
 }
 
-// answerTap answers the tap in u. A failure is only logged: the tap's effects
-// are already stored, and Telegram stops waiting by itself after a while.
+// answerTap answers the tap in u. A failure is only logged: it must not change
+// the outcome of the update, and the button stops loading by itself after a
+// while.
 func (h *Handler) answerTap(ctx context.Context, u telegram.Update) {
 	ctx, cancel := context.WithTimeout(ctx, answerTapTimeout)
 	defer cancel()
