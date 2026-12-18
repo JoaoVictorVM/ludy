@@ -40,3 +40,10 @@ func (f *Fake) Advance(d time.Duration) {
 	defer f.mu.Unlock()
 	f.now = f.now.Add(d)
 }
+
+// NowOrNil returns the fake current time. With it a Fake is also a River time
+// generator, so jobs are scheduled and retried in fake time.
+func (f *Fake) NowOrNil() *time.Time {
+	now := f.Now()
+	return &now
+}

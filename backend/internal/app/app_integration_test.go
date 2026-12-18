@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app/apptest"
+	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
@@ -173,31 +174,117 @@ func TestUpdatesAreProcessedInTheOrderReceived(t *testing.T) {
 	}
 }
 
-func TestReplyIsRetriedWhenTelegramFailsTemporarily(t *testing.T) {
+func TestReplyFailingTemporarilyStaysInOutboxAndIsSentLater(t *testing.T) {
 	bot := apptest.Start(t)
-	bot.Telegram.FailSends(errors.New("connection reset"), errors.New("bad gateway"))
+	bot.Telegram.FailSends(errors.New("connection reset"))
 
 	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
 
-	if sent := bot.Sent(); len(sent) != 1 {
-		t.Errorf("sent %d messages, want 1: %+v", len(sent), sent)
+	if sent := bot.Sent(); len(sent) != 0 {
+		t.Fatalf("sent %+v while Telegram was failing", sent)
+	}
+	if n := outboxSize(t, bot); n != 1 {
+		t.Fatalf("outbox holds %d messages, want the reply waiting", n)
+	}
+
+	bot.Clock.Advance(time.Minute)
+	bot.RunDueJobs(t)
+
+	sent := bot.Sent()
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "Comandos disponíveis") {
+		t.Errorf("sent %+v, want the help reply", sent)
+	}
+	if n := outboxSize(t, bot); n != 0 {
+		t.Errorf("outbox holds %d messages after sending, want none", n)
 	}
 }
 
-func TestRejectedReplyIsNotRetriedAndDoesNotStopTheBot(t *testing.T) {
+func TestRepliesWaitingForRetryKeepTheirOrder(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Telegram.FailSends(errors.New("connection reset"))
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+	bot.Clock.Advance(time.Minute)
+	bot.RunDueJobs(t)
+
+	sent := bot.Sent()
+	want := []string{"Comandos disponíveis", "Eu sou o Ludy"}
+	if len(sent) != len(want) {
+		t.Fatalf("sent %d messages, want %d: %+v", len(sent), len(want), sent)
+	}
+	for i, text := range want {
+		if !strings.Contains(sent[i].Text, text) {
+			t.Errorf("reply %d = %q, want it to contain %q", i+1, sent[i].Text, text)
+		}
+	}
+}
+
+func TestRejectedReplyIsDroppedWithoutBlockingTheNext(t *testing.T) {
 	bot := apptest.Start(t)
 	bot.Telegram.FailSends(telegram.ErrRejected)
 
-	err := bot.Telegram.Deliver(context.Background(), apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
-	if !errors.Is(err, telegram.ErrRejected) {
-		t.Errorf("error = %v, want the rejection", err)
-	}
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
 	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+	bot.Clock.Advance(24 * time.Hour)
+	bot.RunDueJobs(t)
 
 	sent := bot.Sent()
 	if len(sent) != 1 || !strings.Contains(sent[0].Text, "Eu sou o Ludy") {
 		t.Errorf("sent %+v, want only the reply to the second message", sent)
 	}
+	if n := outboxSize(t, bot); n != 0 {
+		t.Errorf("outbox holds %d messages, want the refused one dropped", n)
+	}
+}
+
+func TestReplyIsAbandonedAfterMaxAttempts(t *testing.T) {
+	bot := apptest.Start(t)
+	failures := make([]error, outbox.MaxAttempts)
+	for i := range failures {
+		failures[i] = errors.New("bad gateway")
+	}
+	bot.Telegram.FailSends(failures...)
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/ajuda"))
+	for range 2 * outbox.MaxAttempts {
+		bot.Clock.Advance(24 * time.Hour)
+		bot.RunDueJobs(t)
+	}
+
+	var state string
+	var attempts int
+	if err := bot.Pool.QueryRow(context.Background(), "SELECT state, attempt FROM river_job").Scan(&state, &attempts); err != nil {
+		t.Fatalf("read delivery job: %v", err)
+	}
+	if state != "discarded" || attempts != outbox.MaxAttempts {
+		t.Errorf("delivery job %s after %d attempts, want discarded after %d", state, attempts, outbox.MaxAttempts)
+	}
+	if n := outboxSize(t, bot); n != 0 {
+		t.Fatalf("outbox holds %d messages, want the abandoned reply dropped", n)
+	}
+
+	// The abandoned reply does not go out ahead of the next one.
+	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+	if sent := bot.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Text, "Eu sou o Ludy") {
+		t.Errorf("sent %+v, want only the reply to the second message", sent)
+	}
+}
+
+func TestBotWorkingJobsSendsRepliesAndStopsCleanly(t *testing.T) {
+	bot := apptest.Start(t, apptest.WithJobsRunning())
+
+	bot.Send(t, apptest.PrivateMessage(1, apptest.AuthorizedID, "/start"))
+	deadline := time.Now().Add(10 * time.Second)
+	for len(bot.Sent()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sent := bot.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Text, "Eu sou o Ludy") {
+		t.Fatalf("sent %+v, want the greeting sent by the job", sent)
+	}
+
+	// Stop reports an error, or hangs the test, if the bot does not stop cleanly.
+	bot.Stop()
 }
 
 // processedUpdates returns when each recorded update was received, by update ID.
@@ -217,4 +304,14 @@ func processedUpdates(t *testing.T, bot *apptest.Bot) map[int64]time.Time {
 		t.Fatalf("read processed updates: %v", err)
 	}
 	return processed
+}
+
+// outboxSize returns how many messages wait to be sent.
+func outboxSize(t *testing.T, bot *apptest.Bot) int {
+	t.Helper()
+	var n int
+	if err := bot.Pool.QueryRow(context.Background(), "SELECT count(*) FROM outbox_messages").Scan(&n); err != nil {
+		t.Fatalf("count outbox messages: %v", err)
+	}
+	return n
 }

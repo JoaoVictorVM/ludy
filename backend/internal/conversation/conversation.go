@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -27,27 +26,23 @@ const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/ajuda - mos
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
 
-// sendTimeout bounds how long a reply is retried, since the next updates wait
-// for it.
-const sendTimeout = time.Minute
-
-// Sender sends messages to Telegram.
-type Sender interface {
-	Send(ctx context.Context, chatID int64, text string) error
+// Outbox stores replies to send after the transaction that writes them commits.
+type Outbox interface {
+	Add(ctx context.Context, tx pgx.Tx, chatID int64, text string) error
 }
 
 // Handler answers updates from the authorized account and ignores everyone else.
 type Handler struct {
 	authorizedID int64
 	pool         *pgxpool.Pool
-	sender       Sender
+	outbox       Outbox
 	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, pool *pgxpool.Pool, sender Sender, c clock.Clock, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, pool: pool, sender: sender, clock: c, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, clock: c, log: log}
 }
 
 // Handle processes one update, at most once: an update Telegram delivers again
@@ -59,36 +54,29 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		return nil
 	}
 
-	var reply string
-	// Everything an update writes goes in this transaction, so that an update
-	// is recorded as processed if and only if its effects are stored.
+	// Everything an update writes, its reply included, goes in this
+	// transaction, so that an update is recorded as processed if and only if its
+	// effects are stored.
+	repeated := false
 	err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		recorded, err := db.New(tx).RecordProcessedUpdate(ctx, db.RecordProcessedUpdateParams{
 			UpdateID:   u.ID,
 			ReceivedAt: pgtype.Timestamptz{Time: h.clock.Now(), Valid: true},
 		})
-		if err != nil || recorded == 0 {
+		if err != nil {
 			return err
 		}
-		reply = answer(u.Text)
-		return nil
+		if recorded == 0 {
+			repeated = true
+			return nil
+		}
+		return h.outbox.Add(ctx, tx, u.ChatID, answer(u.Text))
 	})
 	if err != nil {
 		return fmt.Errorf("process update: %w", err)
 	}
-	if reply == "" {
+	if repeated {
 		h.log.Info("discarded repeated update", "update_id", u.ID)
-		return nil
-	}
-
-	// Sent after the commit: a send that keeps failing loses the reply but never
-	// repeats the processing.
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-	defer cancel()
-	if err := telegram.Retry(ctx, h.log, func(ctx context.Context) error {
-		return h.sender.Send(ctx, u.ChatID, reply)
-	}); err != nil {
-		return fmt.Errorf("send reply: %w", err)
 	}
 	return nil
 }

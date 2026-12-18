@@ -32,7 +32,7 @@ type Transport interface {
 	// Run delivers updates to h until ctx is canceled. It then lets the update in
 	// progress finish before returning, with a context that is still usable.
 	Run(ctx context.Context, h Handler) error
-	// Send makes one attempt to send a text message to a chat; wrap it in Retry
-	// to survive temporary failures. A refused message returns ErrRejected.
+	// Send makes one attempt to send a text message to a chat; the outbox tries
+	// again after temporary failures. A refused message returns ErrRejected.
 	Send(ctx context.Context, chatID int64, text string) error
 }

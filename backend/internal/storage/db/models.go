@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type OutboxMessage struct {
+	ID        int64
+	ChatID    int64
+	Text      string
+	CreatedAt pgtype.Timestamptz
+}
+
 type ProcessedUpdate struct {
 	UpdateID   int64
 	ReceivedAt pgtype.Timestamptz
