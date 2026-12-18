@@ -25,6 +25,8 @@ Nenhuma outra ferramenta precisa ser instalada: o lint e o gerador de migraçõe
    ```
 
    Rode de novo para mudar algum valor; nada é substituído sem confirmação. O [`.env.example`](.env.example) explica cada variável, caso prefira preencher à mão.
+
+   Para buscar jogos na IGDB, preencha também `IGDB_CLIENT_ID` e `IGDB_CLIENT_SECRET`, que o assistente ainda não pergunta. Sem elas, só há registro manual.
 3. Suba o PostgreSQL e o bot, e acompanhe os logs:
 
    ```sh

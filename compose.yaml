@@ -28,12 +28,14 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN in .env}
       LUDY_AUTHORIZED_TELEGRAM_ID: ${LUDY_AUTHORIZED_TELEGRAM_ID:?set LUDY_AUTHORIZED_TELEGRAM_ID in .env}
       LUDY_TIMEZONE: ${LUDY_TIMEZONE:-America/Sao_Paulo}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
       LUDY_DATABASE_URL: postgres://ludy:${POSTGRES_PASSWORD}@postgres:5432/ludy?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
-    # internal reaches the database; egress reaches the Telegram API. No ports
-    # are published, so nothing outside the machine can connect in.
+    # internal reaches the database; egress reaches the Telegram API and
+    # IGDB. No ports are published, so nothing outside the machine can connect in.
     networks: [internal, egress]
 
   # Maintenance commands, run on demand and never started by `up`:

@@ -57,11 +57,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	log.Info("bot started", "timezone", cfg.Timezone)
+	var games catalog.Catalog = catalog.Unconfigured{}
+	if cfg.IGDBClientID != "" {
+		games = catalog.NewIGDB(cfg.IGDBClientID, cfg.IGDBClientSecret, log)
+	}
+
+	log.Info("bot started", "timezone", cfg.Timezone, "igdb_configured", cfg.IGDBClientID != "")
 	a, err := app.New(app.Config{
 		AuthorizedTelegramID: cfg.AuthorizedTelegramID,
 		Timezone:             cfg.Timezone,
-	}, pool, transport, catalog.Unconfigured{}, clock.Real{}, log)
+	}, pool, transport, games, clock.Real{}, log)
 	if err != nil {
 		return err
 	}

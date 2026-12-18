@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/JoaoVictorVM/ludy/backend/internal/app/apptest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram/telegramtest"
@@ -48,6 +50,61 @@ func TestSingleResultIsUsedAndPlayLaterIsSaved(t *testing.T) {
 	if n := count(t, bot, "workflow_sessions"); n != 0 {
 		t.Error("the workflow is still open after the summary")
 	}
+}
+
+func TestFirstUseOfAGameStoresWhatTheCatalogKnows(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Catalog.AddDetails(
+		catalog.Details{
+			Game:        hades,
+			Description: "Defy the god of the dead.",
+			Genres:      []string{"RPG", "Indie"},
+			Themes:      []string{"Action"},
+			CompletionEstimates: []catalog.CompletionEstimate{
+				{Mode: catalog.Story, Duration: 22 * time.Hour, Submissions: 12, UpdatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)},
+				{Mode: catalog.Complete, Duration: 95 * time.Hour},
+			},
+		},
+		catalog.Details{Game: catalog.Game{IGDBID: 7, Title: "Obscuro"}},
+	)
+
+	register(t, bot, 1, "Hades")
+	register(t, bot, 10, "Obscuro")
+
+	wantRows(t, bot, `SELECT concat_ws('|', title, description, release_year, genres, themes, platforms, metadata_updated_at AT TIME ZONE 'UTC') FROM games ORDER BY title`,
+		`Hades|Defy the god of the dead.|2020|["RPG", "Indie"]|["Action"]|["PC", "Switch"]|2026-12-14 12:00:00`,
+		// Only the title is known, so the rest stays null.
+		`Obscuro|2026-12-14 12:00:00`)
+	wantRows(t, bot, `SELECT concat_ws('|', g.title, e.mode, e.duration_seconds, e.source, coalesce(e.submissions::text, 'unknown'), coalesce((e.updated_at AT TIME ZONE 'UTC')::text, 'unknown'))
+		FROM game_completion_estimates e JOIN games g ON g.id = e.game_id ORDER BY e.duration_seconds`,
+		"Hades|story|79200|igdb|12|2026-01-02 03:00:00",
+		"Hades|complete|342000|igdb|unknown|unknown")
+}
+
+func TestCatalogFailingAfterTheSearchDoesNotPreventRegistering(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Catalog.AddDetails(catalog.Details{Game: hades, Description: "Defy the god of the dead."})
+
+	question := say(t, bot, 1, "/registrar Hades")
+	bot.Catalog.SetUnavailable(true)
+	wantText(t, tap(t, bot, 2, question, "Quero jogar"), "Hades: intenção de jogar")
+
+	wantLibrary(t, bot, "Hades|igdb|active")
+	// What the search told is kept, and the metadata counts as never obtained.
+	wantRows(t, bot, `SELECT concat_ws('|', title, release_year, platforms, coalesce(description, 'none'), coalesce(metadata_updated_at::text, 'never')) FROM games`,
+		`Hades|2020|["PC", "Switch"]|none|never`)
+}
+
+func TestMetadataIsStoredWhenOnlyTheEstimatesFail(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Catalog.AddDetails(catalog.Details{Game: hades, Description: "Defy the god of the dead."})
+	bot.Catalog.SetEstimatesUnavailable()
+
+	register(t, bot, 1, "Hades")
+
+	// Incomplete, so it does not count as obtained.
+	wantRows(t, bot, `SELECT concat_ws('|', title, description, coalesce(metadata_updated_at::text, 'never')) FROM games`,
+		"Hades|Defy the god of the dead.|never")
 }
 
 func TestTitleIsAskedWhenMissing(t *testing.T) {
@@ -358,6 +415,22 @@ func wantLibrary(t *testing.T, bot *apptest.Bot, want ...string) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("library = %q, want %q", got, want)
+	}
+}
+
+// wantRows checks the rows, of a single text column, that query returns.
+func wantRows(t *testing.T, bot *apptest.Bot, query string, want ...string) {
+	t.Helper()
+	rows, err := bot.Pool.Query(context.Background(), query)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows = %q\nwant   %q", got, want)
 	}
 }
 

@@ -23,6 +23,15 @@ type Game struct {
 	CreatedAt         pgtype.Timestamptz
 }
 
+type GameCompletionEstimate struct {
+	GameID          int64
+	Mode            string
+	Source          string
+	DurationSeconds int64
+	Submissions     pgtype.Int4
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type LibraryEntry struct {
 	ID        int64
 	UserID    int64

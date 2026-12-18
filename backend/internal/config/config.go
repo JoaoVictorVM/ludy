@@ -51,6 +51,9 @@ type Config struct {
 	AuthorizedTelegramID int64
 	Timezone             string
 	DatabaseURL          string
+	// The IGDB credentials are both empty in an installation without catalog.
+	IGDBClientID     string
+	IGDBClientSecret string
 }
 
 // Load reads the configuration through getenv (os.Getenv in production).
@@ -71,6 +74,10 @@ func Load(getenv func(string) string) (Config, error) {
 		TelegramToken: required("TELEGRAM_BOT_TOKEN"),
 		DatabaseURL:   databaseURL,
 		Timezone:      strings.TrimSpace(getenv("LUDY_TIMEZONE")),
+	}
+	if strings.TrimSpace(getenv("IGDB_CLIENT_ID")+getenv("IGDB_CLIENT_SECRET")) != "" {
+		cfg.IGDBClientID = required("IGDB_CLIENT_ID")
+		cfg.IGDBClientSecret = required("IGDB_CLIENT_SECRET")
 	}
 	if cfg.Timezone == "" {
 		cfg.Timezone = DefaultTimezone
