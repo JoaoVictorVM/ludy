@@ -82,7 +82,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 		defer func() { <-a.jobs.Stopped() }()
 	}
-	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.clock, a.log)
+	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
 

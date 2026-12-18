@@ -5,6 +5,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/app/apptest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
+	"github.com/JoaoVictorVM/ludy/backend/internal/telegram/telegramtest"
 )
 
 const strangerID int64 = 2002
@@ -155,6 +157,69 @@ func TestRepeatedUpdateIsProcessedOnce(t *testing.T) {
 	}
 }
 
+func TestTapFromAnotherAccountIsIgnored(t *testing.T) {
+	bot := apptest.Start(t)
+	menu := sendMenu(t, bot)
+
+	bot.Tap(t, 1, strangerID, menu, "Hades")
+
+	if answered := bot.Telegram.Answered(); len(answered) != 0 {
+		t.Errorf("bot answered taps %v from an unauthorized account", answered)
+	}
+	if sent := bot.Sent(); len(sent) != 1 {
+		t.Errorf("bot replied to an unauthorized account: %+v", sent[1:])
+	}
+	if processed := processedUpdates(t, bot); len(processed) != 0 {
+		t.Errorf("taps from an unauthorized account were recorded: %v", processed)
+	}
+	logged := bot.Log.String()
+	if !strings.Contains(logged, "sender_id=2002") {
+		t.Errorf("log does not tell who was ignored:\n%s", logged)
+	}
+	if strings.Contains(logged, "jogo:hades") {
+		t.Errorf("log holds the content of an unauthorized tap:\n%s", logged)
+	}
+}
+
+func TestRepeatedTapIsProcessedOnceAndAlwaysAnswered(t *testing.T) {
+	bot := apptest.Start(t)
+	menu := sendMenu(t, bot)
+	firstReceived := bot.Clock.Now()
+
+	bot.Tap(t, 7, apptest.AuthorizedID, menu, "Hades")
+	bot.Clock.Advance(time.Minute)
+	bot.Tap(t, 7, apptest.AuthorizedID, menu, "Hades")
+
+	processed := processedUpdates(t, bot)
+	if len(processed) != 1 || !processed[7].Equal(firstReceived) {
+		t.Errorf("processed updates = %v, want only update 7 received at %v", processed, firstReceived)
+	}
+	// The first answer may have been lost, so the repeated tap gets one too.
+	tap := telegramtest.TapID(7)
+	if answered := bot.Telegram.Answered(); !slices.Equal(answered, []string{tap, tap}) {
+		t.Errorf("answered taps %v, want %s twice", answered, tap)
+	}
+	if sent := bot.Sent(); len(sent) != 1 {
+		t.Errorf("a tap was replied to as if it were a message: %+v", sent[1:])
+	}
+}
+
+func TestTapIsAnsweredEvenWhenProcessingFails(t *testing.T) {
+	bot := apptest.Start(t)
+	menu := sendMenu(t, bot)
+	if _, err := bot.Pool.Exec(context.Background(), "DROP TABLE processed_updates"); err != nil {
+		t.Fatalf("break the database: %v", err)
+	}
+
+	if err := bot.Telegram.Tap(context.Background(), 1, apptest.AuthorizedID, menu, "Hades"); err == nil {
+		t.Fatal("tap was processed without a database")
+	}
+
+	if answered := bot.Telegram.Answered(); len(answered) != 1 {
+		t.Errorf("answered taps %v, want the failed tap answered", answered)
+	}
+}
+
 func TestUpdatesAreProcessedInTheOrderReceived(t *testing.T) {
 	bot := apptest.Start(t)
 
@@ -285,6 +350,19 @@ func TestBotWorkingJobsSendsRepliesAndStopsCleanly(t *testing.T) {
 
 	// Stop reports an error, or hangs the test, if the bot does not stop cleanly.
 	bot.Stop()
+}
+
+// sendMenu makes the bot send the authorized account a message with a button
+// "Hades".
+func sendMenu(t *testing.T, bot *apptest.Bot) telegramtest.Message {
+	t.Helper()
+	_, err := bot.Telegram.Send(context.Background(), apptest.AuthorizedID, telegram.Message{
+		Text: "Qual jogo?", Buttons: [][]telegram.Button{{{Text: "Hades", Data: "jogo:hades"}}},
+	})
+	if err != nil {
+		t.Fatalf("send menu: %v", err)
+	}
+	return bot.Sent()[0]
 }
 
 // processedUpdates returns when each recorded update was received, by update ID.
