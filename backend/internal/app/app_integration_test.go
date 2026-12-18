@@ -238,9 +238,9 @@ func TestRejectedReplyIsDroppedWithoutBlockingTheNext(t *testing.T) {
 	}
 }
 
-func TestReplyIsAttemptedAtMostMaxAttemptsTimes(t *testing.T) {
+func TestReplyIsAbandonedAfterMaxAttempts(t *testing.T) {
 	bot := apptest.Start(t)
-	failures := make([]error, 2*outbox.MaxAttempts)
+	failures := make([]error, outbox.MaxAttempts)
 	for i := range failures {
 		failures[i] = errors.New("bad gateway")
 	}
@@ -259,6 +259,15 @@ func TestReplyIsAttemptedAtMostMaxAttemptsTimes(t *testing.T) {
 	}
 	if state != "discarded" || attempts != outbox.MaxAttempts {
 		t.Errorf("delivery job %s after %d attempts, want discarded after %d", state, attempts, outbox.MaxAttempts)
+	}
+	if n := outboxSize(t, bot); n != 0 {
+		t.Fatalf("outbox holds %d messages, want the abandoned reply dropped", n)
+	}
+
+	// The abandoned reply does not go out ahead of the next one.
+	bot.Send(t, apptest.PrivateMessage(2, apptest.AuthorizedID, "/start"))
+	if sent := bot.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Text, "Eu sou o Ludy") {
+		t.Errorf("sent %+v, want only the reply to the second message", sent)
 	}
 }
 

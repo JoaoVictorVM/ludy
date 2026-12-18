@@ -24,7 +24,9 @@ import (
 const Queue = "outbox"
 
 // MaxAttempts bounds how many times a delivery job runs. With River's backoff
-// the last attempt comes some hours after the first.
+// the last attempt comes some hours after the first. Delivery is at least
+// once: a message is deleted after it is sent, so a failure in between sends it
+// again.
 const MaxAttempts = 10
 
 // Args is the job that sends the pending messages of a chat.
@@ -88,7 +90,8 @@ func NewWorker(pool *pgxpool.Pool, sender Sender, log *slog.Logger) *Worker {
 }
 
 // Work sends every pending message of the chat. A failed send stops the job,
-// keeping that message and the newer ones for the next attempt. Each message
+// keeping that message and the newer ones for the next attempt; on the job's
+// last attempt the failing message is dropped instead. Each message
 // is deleted once sent, so another job for the same chat finds less to send.
 // A message Telegram refuses is dropped, since sending it again would fail
 // again.
@@ -102,13 +105,22 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		if err != nil {
 			return fmt.Errorf("read outbox: %w", err)
 		}
-		if err := w.sender.Send(ctx, msg.ChatID, msg.Text); errors.Is(err, telegram.ErrRejected) {
-			w.log.Error("telegram refused a message, dropping it", "outbox_message_id", msg.ID, "error", err)
-		} else if err != nil {
-			return fmt.Errorf("send outbox message %d: %w", msg.ID, err)
+		sendErr := w.sender.Send(ctx, msg.ChatID, msg.Text)
+		lastAttempt := job.Attempt >= job.MaxAttempts
+		switch {
+		case errors.Is(sendErr, telegram.ErrRejected):
+			w.log.Error("telegram refused a message, dropping it", "outbox_message_id", msg.ID, "error", sendErr)
+		case sendErr != nil && !lastAttempt:
+			return fmt.Errorf("send outbox message %d: %w", msg.ID, sendErr)
+		case sendErr != nil:
+			// Newer messages keep their own jobs, so they are still tried.
+			w.log.Error("giving up on a message after the last attempt", "outbox_message_id", msg.ID, "error", sendErr)
 		}
 		if err := q.DeleteOutboxMessage(ctx, msg.ID); err != nil {
 			return fmt.Errorf("delete outbox message %d: %w", msg.ID, err)
+		}
+		if sendErr != nil && lastAttempt {
+			return fmt.Errorf("send outbox message %d: %w", msg.ID, sendErr)
 		}
 	}
 }
