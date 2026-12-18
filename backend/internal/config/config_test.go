@@ -37,6 +37,20 @@ func TestValidConfigurationIsLoaded(t *testing.T) {
 	}
 }
 
+func TestIGDBCredentialsAreOptionalButComeTogether(t *testing.T) {
+	cfg, err := load(map[string]string{"IGDB_CLIENT_ID": " abc ", "IGDB_CLIENT_SECRET": "s3cret"})
+	if err != nil || cfg.IGDBClientID != "abc" || cfg.IGDBClientSecret != "s3cret" {
+		t.Errorf("credentials not loaded: %v", err)
+	}
+
+	for given, missing := range map[string]string{"IGDB_CLIENT_ID": "IGDB_CLIENT_SECRET", "IGDB_CLIENT_SECRET": "IGDB_CLIENT_ID"} {
+		_, err := load(map[string]string{given: "s3cret"})
+		if err == nil || !strings.Contains(err.Error(), missing+" is required") || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("only %s set: error = %v, want it to ask for %s", given, err, missing)
+		}
+	}
+}
+
 func TestMissingTimezoneDefaultsToSaoPaulo(t *testing.T) {
 	cfg, err := load(map[string]string{"LUDY_TIMEZONE": ""})
 	if err != nil {
