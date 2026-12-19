@@ -11,6 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createGameAccess = `-- name: CreateGameAccess :one
+INSERT INTO game_accesses (library_entry_id, type, platform, store, format, lender, due_on, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id
+`
+
+type CreateGameAccessParams struct {
+	LibraryEntryID int64
+	Type           string
+	Platform       pgtype.Text
+	Store          pgtype.Text
+	Format         pgtype.Text
+	Lender         pgtype.Text
+	DueOn          pgtype.Date
+	Now            pgtype.Timestamptz
+}
+
+func (q *Queries) CreateGameAccess(ctx context.Context, arg CreateGameAccessParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createGameAccess,
+		arg.LibraryEntryID,
+		arg.Type,
+		arg.Platform,
+		arg.Store,
+		arg.Format,
+		arg.Lender,
+		arg.DueOn,
+		arg.Now,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createIGDBCompletionEstimate = `-- name: CreateIGDBCompletionEstimate :exec
 INSERT INTO game_completion_estimates (game_id, mode, source, duration_seconds, submissions, updated_at)
 VALUES ($1, $2, 'igdb', $3, $4, $5)
@@ -119,6 +152,31 @@ type CreatePlayLaterEntryParams struct {
 // Returns no row when the library entry already has an active one.
 func (q *Queries) CreatePlayLaterEntry(ctx context.Context, arg CreatePlayLaterEntryParams) (int64, error) {
 	row := q.db.QueryRow(ctx, createPlayLaterEntry, arg.LibraryEntryID, arg.Now)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createPurchaseWish = `-- name: CreatePurchaseWish :one
+INSERT INTO purchase_wishes (library_entry_id, platform, store, created_at)
+VALUES ($1, $2, $3, $4)
+RETURNING id
+`
+
+type CreatePurchaseWishParams struct {
+	LibraryEntryID int64
+	Platform       pgtype.Text
+	Store          pgtype.Text
+	Now            pgtype.Timestamptz
+}
+
+func (q *Queries) CreatePurchaseWish(ctx context.Context, arg CreatePurchaseWishParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createPurchaseWish,
+		arg.LibraryEntryID,
+		arg.Platform,
+		arg.Store,
+		arg.Now,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -348,6 +406,38 @@ func (q *Queries) RecordOperation(ctx context.Context, arg RecordOperationParams
 		arg.Now,
 	)
 	return err
+}
+
+const resolvePurchaseWishes = `-- name: ResolvePurchaseWishes :many
+UPDATE purchase_wishes SET status = 'resolved'
+WHERE library_entry_id = $1 AND status = 'active'
+RETURNING id, platform, store
+`
+
+type ResolvePurchaseWishesRow struct {
+	ID       int64
+	Platform pgtype.Text
+	Store    pgtype.Text
+}
+
+func (q *Queries) ResolvePurchaseWishes(ctx context.Context, libraryEntryID int64) ([]ResolvePurchaseWishesRow, error) {
+	rows, err := q.db.Query(ctx, resolvePurchaseWishes, libraryEntryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolvePurchaseWishesRow
+	for rows.Next() {
+		var i ResolvePurchaseWishesRow
+		if err := rows.Scan(&i.ID, &i.Platform, &i.Store); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateIGDBGame = `-- name: UpdateIGDBGame :one

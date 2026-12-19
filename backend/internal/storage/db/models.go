@@ -23,6 +23,19 @@ type Game struct {
 	CreatedAt         pgtype.Timestamptz
 }
 
+type GameAccess struct {
+	ID             int64
+	LibraryEntryID int64
+	Type           string
+	Status         string
+	Platform       pgtype.Text
+	Store          pgtype.Text
+	Format         pgtype.Text
+	Lender         pgtype.Text
+	DueOn          pgtype.Date
+	CreatedAt      pgtype.Timestamptz
+}
+
 type GameCompletionEstimate struct {
 	GameID          int64
 	Mode            string
@@ -67,6 +80,15 @@ type PlayLaterEntry struct {
 type ProcessedUpdate struct {
 	UpdateID   int64
 	ReceivedAt pgtype.Timestamptz
+}
+
+type PurchaseWish struct {
+	ID             int64
+	LibraryEntryID int64
+	Status         string
+	Platform       pgtype.Text
+	Store          pgtype.Text
+	CreatedAt      pgtype.Timestamptz
 }
 
 type User struct {

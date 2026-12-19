@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -44,13 +45,58 @@ const (
 	CatalogGameCreated  Kind = "catalog_game_created"  // games
 	LibraryEntryCreated Kind = "library_entry_created" // library_entries
 	PlayLaterCreated    Kind = "play_later_created"    // play_later_entries
+	AccessCreated       Kind = "access_created"        // game_accesses
+	WishCreated         Kind = "wish_created"          // purchase_wishes
+	WishResolved        Kind = "wish_resolved"         // purchase_wishes
 )
+
+// AccessType is how the user has access to a game.
+type AccessType string
+
+// The types of access.
+const (
+	Owned        AccessType = "owned"
+	Subscription AccessType = "subscription"
+	Borrowed     AccessType = "borrowed"
+)
+
+// Format is whether a copy of a game is physical or digital.
+type Format string
+
+// The formats.
+const (
+	Physical Format = "physical"
+	Digital  Format = "digital"
+)
+
+// Access is a way the user can play a game. All but the type is optional, and
+// zero when unknown.
+type Access struct {
+	Type     AccessType
+	Platform string
+	// Store is, for a subscription, the service.
+	Store  string
+	Format Format
+	// Lender and DueOn, the day to give the game back, are only for a borrowed one.
+	Lender string
+	DueOn  time.Time
+}
+
+// Wish is the wish to buy a game. Its fields are optional.
+type Wish struct {
+	Platform string
+	Store    string
+}
 
 // Operation is a change recorded in the diary.
 type Operation struct {
 	Kind      Kind
 	TargetID  int64
 	GameTitle string
+	// Access is the one created, in AccessCreated.
+	Access Access
+	// Wish is the one created or resolved, in WishCreated and WishResolved.
+	Wish Wish
 }
 
 // operationData is what an operation stores besides its kind and target.
@@ -99,7 +145,7 @@ func (d *Diary) FindInLibrary(ctx context.Context, tx pgx.Tx, userID int64, titl
 // PlayLater registers that the user intends to play a game, adding it to the
 // library if needed. A game has at most one active intention.
 func (d *Diary) PlayLater(ctx context.Context, tx pgx.Tx, in Interaction, g Game) ([]Operation, error) {
-	r := &recorder{catalog: d.catalog, q: db.New(tx), in: in, now: pgtype.Timestamptz{Time: d.clock.Now(), Valid: true}}
+	r := d.recorder(tx, in)
 	entryID, err := r.ensureLibraryEntry(ctx, g)
 	if err != nil {
 		return nil, err
@@ -111,10 +157,75 @@ func (d *Diary) PlayLater(ctx context.Context, tx pgx.Tx, in Interaction, g Game
 	if err != nil {
 		return nil, fmt.Errorf("create play later entry: %w", err)
 	}
-	if err := r.record(ctx, PlayLaterCreated, id); err != nil {
+	if err := r.record(ctx, Operation{Kind: PlayLaterCreated, TargetID: id}); err != nil {
 		return nil, err
 	}
 	return r.done, nil
+}
+
+// AddAccess registers an access to a game, adding the game to the library if
+// needed. A game may have several. Owning it resolves the active wishes to buy
+// it, whatever their platform.
+func (d *Diary) AddAccess(ctx context.Context, tx pgx.Tx, in Interaction, g Game, a Access) ([]Operation, error) {
+	r := d.recorder(tx, in)
+	entryID, err := r.ensureLibraryEntry(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	id, err := r.q.CreateGameAccess(ctx, db.CreateGameAccessParams{
+		LibraryEntryID: entryID,
+		Type:           string(a.Type),
+		Platform:       optionalText(a.Platform),
+		Store:          optionalText(a.Store),
+		Format:         optionalText(string(a.Format)),
+		Lender:         optionalText(a.Lender),
+		DueOn:          pgtype.Date{Time: a.DueOn, Valid: !a.DueOn.IsZero()},
+		Now:            r.now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create access: %w", err)
+	}
+	if err := r.record(ctx, Operation{Kind: AccessCreated, TargetID: id, Access: a}); err != nil {
+		return nil, err
+	}
+	if a.Type != Owned {
+		return r.done, nil
+	}
+	resolved, err := r.q.ResolvePurchaseWishes(ctx, entryID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve wishes: %w", err)
+	}
+	for _, w := range resolved {
+		wish := Wish{Platform: w.Platform.String, Store: w.Store.String}
+		if err := r.record(ctx, Operation{Kind: WishResolved, TargetID: w.ID, Wish: wish}); err != nil {
+			return nil, err
+		}
+	}
+	return r.done, nil
+}
+
+// WishToBuy registers the wish to buy a game, adding it to the library if
+// needed.
+func (d *Diary) WishToBuy(ctx context.Context, tx pgx.Tx, in Interaction, g Game, w Wish) ([]Operation, error) {
+	r := d.recorder(tx, in)
+	entryID, err := r.ensureLibraryEntry(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	id, err := r.q.CreatePurchaseWish(ctx, db.CreatePurchaseWishParams{
+		LibraryEntryID: entryID, Platform: optionalText(w.Platform), Store: optionalText(w.Store), Now: r.now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create wish: %w", err)
+	}
+	if err := r.record(ctx, Operation{Kind: WishCreated, TargetID: id, Wish: w}); err != nil {
+		return nil, err
+	}
+	return r.done, nil
+}
+
+func (d *Diary) recorder(tx pgx.Tx, in Interaction) *recorder {
+	return &recorder{catalog: d.catalog, q: db.New(tx), in: in, now: pgtype.Timestamptz{Time: d.clock.Now(), Valid: true}}
 }
 
 // recorder makes the changes of one operation of the diary and records each.
@@ -127,17 +238,19 @@ type recorder struct {
 	done    []Operation
 }
 
-func (r *recorder) record(ctx context.Context, kind Kind, targetID int64) error {
-	data, err := json.Marshal(operationData{GameTitle: r.title})
+// record stores op, about the game of the changes, and adds it to those done.
+func (r *recorder) record(ctx context.Context, op Operation) error {
+	op.GameTitle = r.title
+	data, err := json.Marshal(operationData{GameTitle: op.GameTitle})
 	if err != nil {
 		return fmt.Errorf("encode operation: %w", err)
 	}
 	if err := r.q.RecordOperation(ctx, db.RecordOperationParams{
-		UserID: r.in.UserID, UpdateID: r.in.UpdateID, Kind: string(kind), TargetID: targetID, Data: data, Now: r.now,
+		UserID: r.in.UserID, UpdateID: r.in.UpdateID, Kind: string(op.Kind), TargetID: op.TargetID, Data: data, Now: r.now,
 	}); err != nil {
 		return fmt.Errorf("record operation: %w", err)
 	}
-	r.done = append(r.done, Operation{Kind: kind, TargetID: targetID, GameTitle: r.title})
+	r.done = append(r.done, op)
 	return nil
 }
 
@@ -150,7 +263,7 @@ func (r *recorder) ensureLibraryEntry(ctx context.Context, g Game) (int64, error
 	}
 	id, err := r.q.CreateLibraryEntry(ctx, db.CreateLibraryEntryParams{UserID: r.in.UserID, GameID: gameID, Now: r.now})
 	if err == nil {
-		return id, r.record(ctx, LibraryEntryCreated, id)
+		return id, r.record(ctx, Operation{Kind: LibraryEntryCreated, TargetID: id})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		id, err = r.q.GetLibraryEntryID(ctx, db.GetLibraryEntryIDParams{UserID: r.in.UserID, GameID: gameID})
@@ -170,7 +283,7 @@ func (r *recorder) ensureGame(ctx context.Context, g Game) (int64, error) {
 	if kind == "" {
 		return row.ID, nil
 	}
-	return row.ID, r.record(ctx, kind, row.ID)
+	return row.ID, r.record(ctx, Operation{Kind: kind, TargetID: row.ID})
 }
 
 // findOrCreateGame returns the row of g and, if it had to be created, the kind
@@ -232,8 +345,8 @@ func storeDetails(ctx context.Context, q *db.Queries, details catalog.Details, o
 	row, err := q.UpdateIGDBGame(ctx, db.UpdateIGDBGameParams{
 		IgdbID:            details.IGDBID,
 		Title:             details.Title,
-		Description:       pgtype.Text{String: details.Description, Valid: details.Description != ""},
-		CoverUrl:          pgtype.Text{String: details.CoverURL, Valid: details.CoverURL != ""},
+		Description:       optionalText(details.Description),
+		CoverUrl:          optionalText(details.CoverURL),
 		ReleaseYear:       pgtype.Int4{Int32: int32(details.Year), Valid: details.Year != 0},
 		Genres:            jsonList(details.Genres),
 		Themes:            jsonList(details.Themes),
@@ -259,6 +372,9 @@ func storeDetails(ctx context.Context, q *db.Queries, details catalog.Details, o
 	}
 	return row, nil
 }
+
+// optionalText returns s, or null when it is empty.
+func optionalText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
 // jsonList encodes list, or returns nil, stored as null, when it is empty.
 func jsonList(list []string) []byte {
