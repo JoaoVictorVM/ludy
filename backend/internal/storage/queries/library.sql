@@ -41,6 +41,15 @@ SET title = @title, description = @description, cover_url = @cover_url, release_
 WHERE igdb_id = @igdb_id::bigint
 RETURNING *;
 
+-- name: ListOutdatedIGDBGames :many
+-- IGDB IDs, in order and after the given one, of the games whose metadata was
+-- obtained before the given time or never completely.
+SELECT igdb_id::bigint FROM games
+WHERE igdb_id > @after::bigint
+  AND (metadata_updated_at IS NULL OR metadata_updated_at < @obtained_before::timestamptz)
+ORDER BY igdb_id
+LIMIT @max_games;
+
 -- name: DeleteIGDBCompletionEstimates :exec
 DELETE FROM game_completion_estimates WHERE game_id = @game_id AND source = 'igdb';
 

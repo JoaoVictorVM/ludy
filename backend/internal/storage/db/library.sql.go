@@ -288,6 +288,42 @@ func (q *Queries) GetLibraryEntryID(ctx context.Context, arg GetLibraryEntryIDPa
 	return id, err
 }
 
+const listOutdatedIGDBGames = `-- name: ListOutdatedIGDBGames :many
+SELECT igdb_id::bigint FROM games
+WHERE igdb_id > $1::bigint
+  AND (metadata_updated_at IS NULL OR metadata_updated_at < $2::timestamptz)
+ORDER BY igdb_id
+LIMIT $3
+`
+
+type ListOutdatedIGDBGamesParams struct {
+	After          int64
+	ObtainedBefore pgtype.Timestamptz
+	MaxGames       int32
+}
+
+// IGDB IDs, in order and after the given one, of the games whose metadata was
+// obtained before the given time or never completely.
+func (q *Queries) ListOutdatedIGDBGames(ctx context.Context, arg ListOutdatedIGDBGamesParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listOutdatedIGDBGames, arg.After, arg.ObtainedBefore, arg.MaxGames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var igdb_id int64
+		if err := rows.Scan(&igdb_id); err != nil {
+			return nil, err
+		}
+		items = append(items, igdb_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordOperation = `-- name: RecordOperation :exec
 INSERT INTO operations (user_id, update_id, kind, target_id, data, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)

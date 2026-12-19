@@ -1,6 +1,6 @@
 // Package app wires the bot together: it prepares the authorized user, feeds
 // Telegram updates to the conversation handler and works the jobs that send
-// replies.
+// replies and refresh what is stored about games.
 package app
 
 import (
@@ -42,6 +42,10 @@ type Config struct {
 // waits before killing.
 const jobStopTimeout = 5 * time.Second
 
+// refreshInterval is how often games to refresh from the catalog are looked
+// for, and so how long one waits after the catalog fails.
+const refreshInterval = time.Hour
+
 // App is the running bot.
 type App struct {
 	cfg       Config
@@ -63,8 +67,14 @@ func New(cfg Config, pool *pgxpool.Pool, transport telegram.Transport, games cat
 	if !cfg.ManualJobs {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, outbox.NewWorker(pool, transport, log))
+		river.AddWorker(workers, diary.NewRefreshWorker(pool, games, c))
 		riverCfg.Workers = workers
-		riverCfg.Queues = map[string]river.QueueConfig{outbox.Queue: {MaxWorkers: 1}}
+		riverCfg.Queues = map[string]river.QueueConfig{outbox.Queue: {MaxWorkers: 1}, diary.RefreshQueue: {MaxWorkers: 1}}
+		riverCfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
+			river.PeriodicInterval(refreshInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return diary.RefreshArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true}, // the interval is only counted while running
+		)}
 	}
 	jobs, err := river.NewClient(riverpgxv5.New(pool), riverCfg)
 	if err != nil {

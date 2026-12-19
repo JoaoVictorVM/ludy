@@ -98,7 +98,7 @@ func TestCatalogFailingAfterTheSearchDoesNotPreventRegistering(t *testing.T) {
 func TestMetadataIsStoredWhenOnlyTheEstimatesFail(t *testing.T) {
 	bot := apptest.Start(t)
 	bot.Catalog.AddDetails(catalog.Details{Game: hades, Description: "Defy the god of the dead."})
-	bot.Catalog.SetEstimatesUnavailable()
+	bot.Catalog.SetEstimatesUnavailable(true)
 
 	register(t, bot, 1, "Hades")
 
