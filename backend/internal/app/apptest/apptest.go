@@ -23,6 +23,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/app"
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog/catalogtest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
+	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/storagetest"
@@ -46,6 +47,7 @@ type Bot struct {
 	ctx       context.Context
 	stop      func()
 	jobs      *rivertest.Worker[outbox.Args, pgx.Tx]
+	refresh   *rivertest.Worker[diary.RefreshArgs, pgx.Tx]
 	jobClient *river.Client[pgx.Tx]
 }
 
@@ -132,6 +134,7 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		// The worker reads the fake clock, so retries are scheduled in fake time.
 		riverCfg := &river.Config{Test: river.TestConfig{Time: clk}}
 		b.jobs = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, outbox.NewWorker(pool, fake, log))
+		b.refresh = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, diary.NewRefreshWorker(pool, games, clk))
 		if b.jobClient, err = river.NewClient(riverpgxv5.New(nil), riverCfg); err != nil {
 			t.Fatalf("build job client: %v", err)
 		}
@@ -210,6 +213,23 @@ func (b *Bot) RunDueJobs(t *testing.T) {
 		}
 	}
 	t.Fatal("jobs are still due after 1000 runs")
+}
+
+// RefreshCatalog works the periodic job that refreshes the games obtained from
+// the catalog, which RunDueJobs leaves out.
+func (b *Bot) RefreshCatalog(t *testing.T) {
+	t.Helper()
+	if b.refresh == nil {
+		t.Fatal("RefreshCatalog needs jobs worked manually; the bot was started WithJobsRunning")
+	}
+	ctx := context.Background()
+	err := pgx.BeginFunc(ctx, b.Pool, func(tx pgx.Tx) error {
+		_, err := b.refresh.Work(ctx, t, tx, diary.RefreshArgs{}, nil)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("refresh catalog games: %v", err)
+	}
 }
 
 // Sent returns the messages the bot has sent.

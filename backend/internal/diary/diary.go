@@ -1,6 +1,7 @@
 // Package diary holds the domain operations on the user's library. They take
 // resolved arguments and know nothing about Telegram, so that commands and the
-// AI share the same rules.
+// AI share the same rules. It also holds the job that refreshes what the catalog
+// tells about the games.
 package diary
 
 import (
@@ -218,7 +219,17 @@ func (r *recorder) createCatalogGame(ctx context.Context, g catalog.Game) (db.Ga
 		}
 	}
 
-	row, err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{
+	if err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{IgdbID: details.IGDBID, Title: details.Title, Now: r.now}); err != nil {
+		return db.Game{}, err
+	}
+	return storeDetails(ctx, r.q, details, obtainedAt)
+}
+
+// storeDetails replaces what is stored about an existing game of the catalog,
+// which is never the user's own data, with details. obtainedAt is null when
+// they are incomplete.
+func storeDetails(ctx context.Context, q *db.Queries, details catalog.Details, obtainedAt pgtype.Timestamptz) (db.Game, error) {
+	row, err := q.UpdateIGDBGame(ctx, db.UpdateIGDBGameParams{
 		IgdbID:            details.IGDBID,
 		Title:             details.Title,
 		Description:       pgtype.Text{String: details.Description, Valid: details.Description != ""},
@@ -228,13 +239,15 @@ func (r *recorder) createCatalogGame(ctx context.Context, g catalog.Game) (db.Ga
 		Themes:            jsonList(details.Themes),
 		Platforms:         jsonList(details.Platforms),
 		MetadataUpdatedAt: obtainedAt,
-		Now:               r.now,
 	})
 	if err != nil {
 		return db.Game{}, err
 	}
+	if err := q.DeleteIGDBCompletionEstimates(ctx, row.ID); err != nil {
+		return db.Game{}, fmt.Errorf("delete completion estimates: %w", err)
+	}
 	for _, e := range details.CompletionEstimates {
-		if err := r.q.CreateIGDBCompletionEstimate(ctx, db.CreateIGDBCompletionEstimateParams{
+		if err := q.CreateIGDBCompletionEstimate(ctx, db.CreateIGDBCompletionEstimateParams{
 			GameID:          row.ID,
 			Mode:            string(e.Mode),
 			DurationSeconds: int64(e.Duration.Seconds()),

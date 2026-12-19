@@ -16,6 +16,7 @@ type Fake struct {
 	games       []catalog.Details
 	unavailable bool
 	noEstimates bool
+	asked       []int64
 }
 
 // Add puts games in the catalog.
@@ -27,11 +28,22 @@ func (f *Fake) Add(games ...catalog.Game) {
 	}
 }
 
-// AddDetails puts games in the catalog with all that it tells about them.
+// AddDetails puts games in the catalog with all that it tells about them,
+// replacing those with the same IDs.
 func (f *Fake) AddDetails(games ...catalog.Details) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.games = append(f.games, games...)
+	for _, g := range games {
+		f.games = slices.DeleteFunc(f.games, func(old catalog.Details) bool { return old.IGDBID == g.IGDBID })
+		f.games = append(f.games, g)
+	}
+}
+
+// DetailsAsked returns the IDs whose details were asked for, in order.
+func (f *Fake) DetailsAsked() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
 }
 
 // SetUnavailable makes searches fail, or work again.
@@ -42,11 +54,11 @@ func (f *Fake) SetUnavailable(unavailable bool) {
 }
 
 // SetEstimatesUnavailable makes Details fail after finding the games, without
-// their completion estimates.
-func (f *Fake) SetEstimatesUnavailable() {
+// their completion estimates, or work again.
+func (f *Fake) SetEstimatesUnavailable(unavailable bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.noEstimates = true
+	f.noEstimates = unavailable
 }
 
 // Search returns the games whose title contains title, ignoring case, in the
@@ -70,6 +82,7 @@ func (f *Fake) Search(_ context.Context, title string) ([]catalog.Game, error) {
 func (f *Fake) Details(_ context.Context, ids []int64) ([]catalog.Details, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked = append(f.asked, ids...)
 	if f.unavailable {
 		return nil, catalog.ErrUnavailable
 	}
