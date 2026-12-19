@@ -74,6 +74,21 @@ VALUES (@library_entry_id, @now)
 ON CONFLICT (library_entry_id) WHERE status = 'active' DO NOTHING
 RETURNING id;
 
+-- name: CreateGameAccess :one
+INSERT INTO game_accesses (library_entry_id, type, platform, store, format, lender, due_on, created_at)
+VALUES (@library_entry_id, @type, @platform, @store, @format, @lender, @due_on, @now)
+RETURNING id;
+
+-- name: CreatePurchaseWish :one
+INSERT INTO purchase_wishes (library_entry_id, platform, store, created_at)
+VALUES (@library_entry_id, @platform, @store, @now)
+RETURNING id;
+
+-- name: ResolvePurchaseWishes :many
+UPDATE purchase_wishes SET status = 'resolved'
+WHERE library_entry_id = @library_entry_id AND status = 'active'
+RETURNING id, platform, store;
+
 -- name: RecordOperation :exec
 INSERT INTO operations (user_id, update_id, kind, target_id, data, created_at)
 VALUES (@user_id, @update_id, @kind, @target_id, @data, @now);

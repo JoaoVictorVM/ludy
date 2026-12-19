@@ -21,7 +21,7 @@ import (
 )
 
 // Greeting is the answer to /start.
-const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você quer jogar, ou /ajuda para ver os comandos."
+const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar ou quer jogar, ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
 const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/ajuda - mostra esta lista"
