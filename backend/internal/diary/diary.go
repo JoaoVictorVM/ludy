@@ -27,6 +27,12 @@ type Interaction struct {
 	Location *time.Location
 }
 
+// Day returns the user's day at t, at midnight UTC as every date is.
+func (in Interaction) Day(t time.Time) time.Time {
+	year, month, day := t.In(in.Location).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 // Game is the game an operation is about: one already in the library when ID is
 // set, else one from the catalog when IGDBID is set, else a manual one, of which
 // only the title counts.
@@ -53,6 +59,8 @@ const (
 	WishResolved            Kind = "wish_resolved"             // purchase_wishes
 	PlaythroughCreated      Kind = "playthrough_created"       // playthroughs
 	PlaythroughEventCreated Kind = "playthrough_event_created" // playthrough_events
+	PlaySessionCreated      Kind = "play_session_created"      // play_sessions
+	PlaytimeTotalCreated    Kind = "playtime_total_created"    // playtime_totals
 )
 
 // AccessType is how the user has access to a game.
@@ -102,8 +110,12 @@ type Operation struct {
 	Access Access
 	// Wish is the one created or resolved, in WishCreated and WishResolved.
 	Wish Wish
+	// Status is that of the playthrough created, in PlaythroughCreated.
+	Status Status
 	// Event is the one created, in PlaythroughEventCreated.
 	Event Event
+	// Time is the one told, in PlaySessionCreated and PlaytimeTotalCreated.
+	Time PlayedTime
 }
 
 // operationData is what an operation stores besides its kind and target.
@@ -186,7 +198,7 @@ func (d *Diary) AddAccess(ctx context.Context, tx pgx.Tx, in Interaction, g Game
 		Store:          optionalText(a.Store),
 		Format:         optionalText(string(a.Format)),
 		Lender:         optionalText(a.Lender),
-		DueOn:          pgtype.Date{Time: a.DueOn, Valid: !a.DueOn.IsZero()},
+		DueOn:          optionalDate(a.DueOn),
 		Now:            r.now,
 	})
 	if err != nil {
@@ -384,6 +396,9 @@ func storeDetails(ctx context.Context, q *db.Queries, details catalog.Details, o
 
 // optionalText returns s, or null when it is empty.
 func optionalText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+
+// optionalDate returns day, or null when it is zero.
+func optionalDate(day time.Time) pgtype.Date { return pgtype.Date{Time: day, Valid: !day.IsZero()} }
 
 // jsonList encodes list, or returns nil, stored as null, when it is empty.
 func jsonList(list []string) []byte {

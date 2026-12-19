@@ -39,8 +39,8 @@ const (
 	maxPlatforms = 4
 )
 
-// The steps of the workflow, each named after what it waits for. The optional
-// questions, in questions.go, are steps too.
+// The steps of the workflow, each named after what it waits for. The
+// questions about the event, in questions.go, are steps too.
 const (
 	stepTitle       = "title"
 	stepGame        = "game"
@@ -67,6 +67,13 @@ const (
 	actionAbandoned = string(diary.Abandoned)
 	actionFinished  = string(diary.Finished)
 	actionResumed   = string(diary.Resumed)
+	// Milestones.
+	actionCompleted      = string(diary.Completed)
+	actionPlatinum       = string(diary.Platinum)
+	actionHundredPercent = string(diary.HundredPercent)
+	// The time played.
+	actionSession = "session"
+	actionTotal   = "total"
 )
 
 // staleButtons answers a tap on a button of a step or workflow that is over.
@@ -81,15 +88,15 @@ type state struct {
 	// Game is the one chosen.
 	Game diary.Game `json:"game"`
 	// Event is the action of the button that told what to register, when it has
-	// optional questions.
+	// questions.
 	Event string `json:"event,omitempty"`
-	// Playthrough is the ID of the one the event is about, unless it begins one.
+	// Playthrough is the ID of the one the event is about, unless it creates one.
 	Playthrough int64 `json:"playthrough,omitempty"`
 	// OpenPlaythrough is the ID of the one to close before the event, and CloseWith
 	// the kind of event that does it, when there is one open.
 	OpenPlaythrough int64           `json:"open_playthrough,omitempty"`
 	CloseWith       diary.EventKind `json:"close_with,omitempty"`
-	// Answers holds the optional questions answered, by step.
+	// Answers holds the questions answered, by step.
 	Answers map[string]string `json:"answers,omitempty"`
 }
 
@@ -192,7 +199,7 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 
 	case p.step == stepEvent && questions[action] != nil:
 		p.state.Event = action
-		if _, ok := eventTexts[diary.EventKind(action)]; ok {
+		if _, ok := eventTexts[action]; ok {
 			return w.choosePlaythrough(ctx, tx, in, p)
 		}
 		return w.askNext(ctx, tx, in, p)
@@ -309,8 +316,12 @@ func (w *Workflow) askEvent(ctx context.Context, tx pgx.Tx, p *progress, g diary
 			[]telegram.Button{p.button("Peguei emprestado", actionBorrowed)},
 			[]telegram.Button{p.button("Quero comprar", actionWish), p.button("Quero jogar", actionPlayLater)},
 			[]telegram.Button{p.button("Comecei", actionStarted), p.button("Rejoguei", actionReplayed)},
+			[]telegram.Button{p.button("Joguei", actionSession), p.button("Total de horas", actionTotal)},
 			[]telegram.Button{p.button("Pausei", actionPaused), p.button("Retomei", actionResumed)},
 			[]telegram.Button{p.button("Encerrei", actionFinished), p.button("Abandonei", actionAbandoned)},
+			[]telegram.Button{
+				p.button("Concluí", actionCompleted), p.button("Platinei", actionPlatinum), p.button("Fiz 100%", actionHundredPercent),
+			},
 		),
 	}, w.advance(ctx, tx, p, stepEvent)
 }
@@ -426,9 +437,16 @@ func summary(done []diary.Operation) string {
 			text.WriteString("\n- " + op.GameTitle + ": desejo de compra resolvido" + inParentheses(op.Wish.Platform, op.Wish.Store))
 		case diary.PlaythroughEventCreated:
 			text.WriteString("\n- " + op.GameTitle + ": " + describeEvent(op.Event))
-		case diary.CatalogGameCreated, diary.PlaythroughCreated:
-			// Caching the catalog's data is not something the user registered, and
-			// the event tells of the playthrough.
+		case diary.PlaySessionCreated:
+			text.WriteString("\n- " + op.GameTitle + ": " + describeTime(actionSession, op.Time))
+		case diary.PlaytimeTotalCreated:
+			text.WriteString("\n- " + op.GameTitle + ": " + describeTime(actionTotal, op.Time))
+		case diary.PlaythroughCreated:
+			if op.Status == diary.StatusFinished { // else the event that began it tells
+				text.WriteString("\n- " + op.GameTitle + ": jogatina encerrada criada, com datas desconhecidas")
+			}
+		case diary.CatalogGameCreated:
+			// Caching the catalog's data is not something the user registered.
 		}
 	}
 	return text.String()

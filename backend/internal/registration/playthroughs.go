@@ -13,15 +13,20 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
-// eventTexts tells of each event of a playthrough what the user did, after
+// eventTexts tells, of each action about a playthrough, what the user did, after
 // "você", and what was registered.
-var eventTexts = map[diary.EventKind]struct{ did, registered string }{
-	diary.Started:   {"começou", "jogatina começada"},
-	diary.Replayed:  {"começou a rejogar", "rejogada começada"},
-	diary.Paused:    {"pausou", "jogatina pausada"},
-	diary.Abandoned: {"abandonou", "jogatina abandonada"},
-	diary.Finished:  {"encerrou", "jogatina encerrada"},
-	diary.Resumed:   {"retomou", "jogatina retomada"},
+var eventTexts = map[string]struct{ did, registered string }{
+	actionStarted:        {"começou", "jogatina começada"},
+	actionReplayed:       {"começou a rejogar", "rejogada começada"},
+	actionPaused:         {"pausou", "jogatina pausada"},
+	actionAbandoned:      {"abandonou", "jogatina abandonada"},
+	actionFinished:       {"encerrou", "jogatina encerrada"},
+	actionResumed:        {"retomou", "jogatina retomada"},
+	actionCompleted:      {"concluiu", "marco de conclusão"},
+	actionPlatinum:       {"platinou", "marco de platina"},
+	actionHundredPercent: {"fez 100%", "marco de 100%"},
+	actionSession:        {"jogou", "sessão"},
+	actionTotal:          {"chegou a esse total", "total declarado"},
 }
 
 var statusTexts = map[diary.Status]string{
@@ -42,9 +47,12 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 		return w.askToCloseOpen(ctx, tx, in, p, history)
 	}
 
-	candidates := history.Candidates(diary.EventKind(p.state.Event))
+	candidates := p.candidates(history)
 	switch len(candidates) {
 	case 0:
+		if p.milestone() { // it creates a playthrough
+			return w.askNext(ctx, tx, in, p)
+		}
 		return telegram.Message{Text: refusal(p.state.Game.Title, history)}, w.finish(ctx, tx, in)
 	case 1:
 		p.state.Playthrough = candidates[0].ID
@@ -62,6 +70,21 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 	return telegram.Message{Text: text.String(), Buttons: p.buttons(rows...)}, w.advance(ctx, tx, p, stepPlaythrough)
 }
 
+// candidates returns the playthroughs the event may be about.
+func (p *progress) candidates(history diary.History) []diary.Playthrough {
+	if p.keepsState() {
+		return history.ForRecord()
+	}
+	return history.Candidates(diary.EventKind(p.state.Event))
+}
+
+func (p *progress) milestone() bool { return diary.EventKind(p.state.Event).Milestone() }
+
+// keepsState reports whether the event leaves the state of the playthrough as it is.
+func (p *progress) keepsState() bool {
+	return p.milestone() || p.state.Event == actionSession || p.state.Event == actionTotal
+}
+
 // playthroughChosen takes the answer to which playthrough the event is about. It
 // reports false when there is no such answer.
 func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, id string) (telegram.Message, bool, error) {
@@ -69,7 +92,7 @@ func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.In
 	if err != nil {
 		return telegram.Message{}, false, err
 	}
-	for _, c := range history.Candidates(diary.EventKind(p.state.Event)) {
+	for _, c := range p.candidates(history) {
 		if strconv.FormatInt(c.ID, 10) == id {
 			p.state.Playthrough = c.ID
 			m, err := w.askToCloseOpen(ctx, tx, in, p, history)
@@ -98,9 +121,26 @@ func (w *Workflow) askToCloseOpen(ctx context.Context, tx pgx.Tx, in diary.Inter
 // did tells, after "você", what the user did that the current question is about.
 func (p *progress) did() string {
 	if p.step == stepClosed || p.step == stepCloseReason {
-		return eventTexts[p.state.CloseWith].did + " a jogatina que estava aberta"
+		return eventTexts[string(p.state.CloseWith)].did + " a jogatina que estava aberta"
 	}
-	return eventTexts[diary.EventKind(p.state.Event)].did
+	return eventTexts[p.state.Event].did
+}
+
+// savePlayedTime registers the session or total told.
+func (w *Workflow) savePlayedTime(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) ([]diary.Operation, error) {
+	day, err := p.day(stepOccurred)
+	if err != nil {
+		return nil, err
+	}
+	duration, err := time.ParseDuration(p.state.Answers[stepDuration])
+	if err != nil {
+		return nil, fmt.Errorf("read duration: %w", err)
+	}
+	played := diary.PlayedTime{Duration: duration, OccurredOn: day}
+	if p.state.Event == actionTotal {
+		return w.diary.DeclareTotal(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
+	}
+	return w.diary.AddSession(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
 }
 
 // savePlaythroughEvent registers the event, after closing the open playthrough
@@ -125,9 +165,12 @@ func (w *Workflow) savePlaythroughEvent(ctx context.Context, tx pgx.Tx, in diary
 	}
 	event := diary.Event{Kind: diary.EventKind(p.state.Event), OccurredOn: day, Reason: p.state.Answers[stepReason]}
 	var done []diary.Operation
-	if p.state.Playthrough == 0 {
+	switch {
+	case p.milestone():
+		done, err = w.diary.AddMilestone(ctx, tx, in, p.state.Game, p.state.Playthrough, event)
+	case p.state.Playthrough == 0:
 		done, err = w.diary.StartPlaythrough(ctx, tx, in, p.state.Game, event)
-	} else {
+	default:
 		done, err = w.diary.ChangePlaythrough(ctx, tx, in, p.state.Game, p.state.Playthrough, event)
 	}
 	return append(closed, done...), err
@@ -145,15 +188,37 @@ func refusal(title string, history diary.History) string {
 	return "A jogatina de " + title + " já está " + statusTexts[open.Status] + ". Nada mudou."
 }
 
-func describeEvent(e diary.Event) string {
-	var day, reason string
-	if !e.OccurredOn.IsZero() {
-		day = onDay(e.OccurredOn)
+// describeTime describes t, told with action.
+func describeTime(action string, t diary.PlayedTime) string {
+	return eventTexts[action].registered + " de " + showDuration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
+}
+
+// describePlaytime ends a summary with how long the playthrough was played, when
+// something is known.
+func describePlaytime(t diary.Playtime) string {
+	switch {
+	case t.Duration == 0:
+		return ""
+	case t.Partial:
+		return "\n\nTempo da jogatina: pelo menos " + showDuration(t.Duration) + " (parcial, sem total declarado)"
 	}
+	return "\n\nTempo da jogatina: " + showDuration(t.Duration)
+}
+
+func describeEvent(e diary.Event) string {
+	var reason string
 	if e.Reason != "" {
 		reason = "motivo: " + e.Reason
 	}
-	return eventTexts[e.Kind].registered + inParentheses(day, reason)
+	return eventTexts[string(e.Kind)].registered + inParentheses(onKnownDay(e.OccurredOn), reason)
+}
+
+// onKnownDay is onDay, or nothing when the day is unknown.
+func onKnownDay(day time.Time) string {
+	if day.IsZero() {
+		return ""
+	}
+	return onDay(day)
 }
 
 func onDay(day time.Time) string {

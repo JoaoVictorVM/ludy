@@ -13,19 +13,20 @@ import (
 
 const createPlaythrough = `-- name: CreatePlaythrough :one
 INSERT INTO playthroughs (library_entry_id, status, created_at)
-VALUES ($1, 'playing', $2)
+VALUES ($1, $2, $3)
 ON CONFLICT (library_entry_id) WHERE status IN ('playing', 'paused') DO NOTHING
 RETURNING id
 `
 
 type CreatePlaythroughParams struct {
 	LibraryEntryID int64
+	Status         string
 	Now            pgtype.Timestamptz
 }
 
-// Returns no row when the library entry already has an open one.
+// Returns no row when it is open and the library entry already has an open one.
 func (q *Queries) CreatePlaythrough(ctx context.Context, arg CreatePlaythroughParams) (int64, error) {
-	row := q.db.QueryRow(ctx, createPlaythrough, arg.LibraryEntryID, arg.Now)
+	row := q.db.QueryRow(ctx, createPlaythrough, arg.LibraryEntryID, arg.Status, arg.Now)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -63,7 +64,8 @@ SELECT p.id, p.status,
        (SELECT e.occurred_on FROM playthrough_events e
         WHERE e.playthrough_id = p.id AND e.kind IN ('started', 'replayed')) AS started_on,
        (SELECT e.occurred_on FROM playthrough_events e
-        WHERE e.playthrough_id = p.id ORDER BY e.id DESC LIMIT 1) AS changed_on
+        WHERE e.playthrough_id = p.id AND e.kind NOT IN ('completed', 'platinum', 'hundred_percent')
+        ORDER BY e.id DESC LIMIT 1) AS changed_on
 FROM playthroughs p
 JOIN library_entries l ON l.id = p.library_entry_id
 WHERE l.user_id = $1 AND l.game_id = $2
@@ -83,7 +85,7 @@ type ListPlaythroughsRow struct {
 }
 
 // The playthroughs of a game, the oldest first, with the days they started and
-// last changed, null when unknown.
+// last changed state, null when unknown.
 func (q *Queries) ListPlaythroughs(ctx context.Context, arg ListPlaythroughsParams) ([]ListPlaythroughsRow, error) {
 	rows, err := q.db.Query(ctx, listPlaythroughs, arg.UserID, arg.GameID)
 	if err != nil {
