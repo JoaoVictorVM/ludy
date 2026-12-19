@@ -16,12 +16,15 @@ import (
 // eventTexts tells of each event of a playthrough what the user did, after
 // "você", and what was registered.
 var eventTexts = map[diary.EventKind]struct{ did, registered string }{
-	diary.Started:   {"começou", "jogatina começada"},
-	diary.Replayed:  {"começou a rejogar", "rejogada começada"},
-	diary.Paused:    {"pausou", "jogatina pausada"},
-	diary.Abandoned: {"abandonou", "jogatina abandonada"},
-	diary.Finished:  {"encerrou", "jogatina encerrada"},
-	diary.Resumed:   {"retomou", "jogatina retomada"},
+	diary.Started:        {"começou", "jogatina começada"},
+	diary.Replayed:       {"começou a rejogar", "rejogada começada"},
+	diary.Paused:         {"pausou", "jogatina pausada"},
+	diary.Abandoned:      {"abandonou", "jogatina abandonada"},
+	diary.Finished:       {"encerrou", "jogatina encerrada"},
+	diary.Resumed:        {"retomou", "jogatina retomada"},
+	diary.Completed:      {"concluiu", "marco de conclusão"},
+	diary.Platinum:       {"platinou", "marco de platina"},
+	diary.HundredPercent: {"fez 100%", "marco de 100%"},
 }
 
 var statusTexts = map[diary.Status]string{
@@ -42,9 +45,12 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 		return w.askToCloseOpen(ctx, tx, in, p, history)
 	}
 
-	candidates := history.Candidates(diary.EventKind(p.state.Event))
+	candidates := p.candidates(history)
 	switch len(candidates) {
 	case 0:
+		if p.milestone() { // it creates a playthrough
+			return w.askNext(ctx, tx, in, p)
+		}
 		return telegram.Message{Text: refusal(p.state.Game.Title, history)}, w.finish(ctx, tx, in)
 	case 1:
 		p.state.Playthrough = candidates[0].ID
@@ -62,6 +68,18 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 	return telegram.Message{Text: text.String(), Buttons: p.buttons(rows...)}, w.advance(ctx, tx, p, stepPlaythrough)
 }
 
+// candidates returns the playthroughs the event may be about.
+func (p *progress) candidates(history diary.History) []diary.Playthrough {
+	if p.milestone() {
+		return history.ForRecord()
+	}
+	return history.Candidates(diary.EventKind(p.state.Event))
+}
+
+func (p *progress) milestone() bool {
+	return p.state.Event == actionCompleted || p.state.Event == actionPlatinum || p.state.Event == actionHundredPercent
+}
+
 // playthroughChosen takes the answer to which playthrough the event is about. It
 // reports false when there is no such answer.
 func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, id string) (telegram.Message, bool, error) {
@@ -69,7 +87,7 @@ func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.In
 	if err != nil {
 		return telegram.Message{}, false, err
 	}
-	for _, c := range history.Candidates(diary.EventKind(p.state.Event)) {
+	for _, c := range p.candidates(history) {
 		if strconv.FormatInt(c.ID, 10) == id {
 			p.state.Playthrough = c.ID
 			m, err := w.askToCloseOpen(ctx, tx, in, p, history)
@@ -125,9 +143,12 @@ func (w *Workflow) savePlaythroughEvent(ctx context.Context, tx pgx.Tx, in diary
 	}
 	event := diary.Event{Kind: diary.EventKind(p.state.Event), OccurredOn: day, Reason: p.state.Answers[stepReason]}
 	var done []diary.Operation
-	if p.state.Playthrough == 0 {
+	switch {
+	case p.milestone():
+		done, err = w.diary.AddMilestone(ctx, tx, in, p.state.Game, p.state.Playthrough, event)
+	case p.state.Playthrough == 0:
 		done, err = w.diary.StartPlaythrough(ctx, tx, in, p.state.Game, event)
-	} else {
+	default:
 		done, err = w.diary.ChangePlaythrough(ctx, tx, in, p.state.Game, p.state.Playthrough, event)
 	}
 	return append(closed, done...), err

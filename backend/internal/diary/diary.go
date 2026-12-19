@@ -102,6 +102,8 @@ type Operation struct {
 	Access Access
 	// Wish is the one created or resolved, in WishCreated and WishResolved.
 	Wish Wish
+	// Status is that of the playthrough created, in PlaythroughCreated.
+	Status Status
 	// Event is the one created, in PlaythroughEventCreated.
 	Event Event
 }

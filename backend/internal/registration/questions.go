@@ -32,16 +32,19 @@ const (
 // questions holds the optional questions about each event that has any, in the
 // order they are asked.
 var questions = map[string][]string{
-	actionOwned:        {stepPlatform, stepStore, stepFormat},
-	actionSubscription: {stepStore, stepPlatform},
-	actionBorrowed:     {stepLender, stepDue, stepPlatform, stepFormat},
-	actionWish:         {stepPlatform, stepStore},
-	actionStarted:      {stepOccurred},
-	actionReplayed:     {stepOccurred},
-	actionPaused:       {stepOccurred, stepReason},
-	actionAbandoned:    {stepOccurred, stepReason},
-	actionFinished:     {stepOccurred},
-	actionResumed:      {stepOccurred, stepReason},
+	actionOwned:          {stepPlatform, stepStore, stepFormat},
+	actionSubscription:   {stepStore, stepPlatform},
+	actionBorrowed:       {stepLender, stepDue, stepPlatform, stepFormat},
+	actionWish:           {stepPlatform, stepStore},
+	actionStarted:        {stepOccurred},
+	actionReplayed:       {stepOccurred},
+	actionPaused:         {stepOccurred, stepReason},
+	actionAbandoned:      {stepOccurred, stepReason},
+	actionFinished:       {stepOccurred},
+	actionResumed:        {stepOccurred, stepReason},
+	actionCompleted:      {stepOccurred},
+	actionPlatinum:       {stepOccurred},
+	actionHundredPercent: {stepOccurred},
 }
 
 // questions returns the optional questions about the event chosen, in order.

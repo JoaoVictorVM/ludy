@@ -38,6 +38,14 @@ const (
 	Resumed   EventKind = "resumed"
 )
 
+// The milestones, events that never change the state of a playthrough. Completed
+// is reaching the end of the game, whether or not the user goes on playing.
+const (
+	Completed      EventKind = "completed"
+	Platinum       EventKind = "platinum"
+	HundredPercent EventKind = "hundred_percent"
+)
+
 // transitions tells, of each event that changes a playthrough, the states it may
 // happen in and the one it leads to.
 var transitions = map[EventKind]struct {
@@ -63,7 +71,7 @@ type Event struct {
 type Playthrough struct {
 	ID     int64
 	Status Status
-	// StartedOn and ChangedOn, the day of the last event, are zero when unknown.
+	// StartedOn and ChangedOn, the day of the last change of state, are zero when unknown.
 	StartedOn time.Time
 	ChangedOn time.Time
 }
@@ -99,6 +107,15 @@ func (h History) Candidates(kind EventKind) []Playthrough {
 	return all
 }
 
+// ForRecord returns the playthroughs a milestone or the time played may be about:
+// only the open one when there is one.
+func (h History) ForRecord() []Playthrough {
+	if open, ok := h.Open(); ok {
+		return []Playthrough{open}
+	}
+	return h
+}
+
 var (
 	// ErrOpenPlaythrough means that the game has another playthrough open, which
 	// has to be finished or abandoned first.
@@ -132,14 +149,8 @@ func (d *Diary) StartPlaythrough(ctx context.Context, tx pgx.Tx, in Interaction,
 	if err != nil {
 		return nil, err
 	}
-	id, err := r.q.CreatePlaythrough(ctx, db.CreatePlaythroughParams{LibraryEntryID: entryID, Now: r.now})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrOpenPlaythrough
-	}
+	id, err := r.createPlaythrough(ctx, entryID, StatusPlaying)
 	if err != nil {
-		return nil, fmt.Errorf("create playthrough: %w", err)
-	}
-	if err := r.record(ctx, Operation{Kind: PlaythroughCreated, TargetID: id}); err != nil {
 		return nil, err
 	}
 	if err := r.recordEvent(ctx, id, e); err != nil {
@@ -163,21 +174,12 @@ func (d *Diary) StartPlaythrough(ctx context.Context, tx pgx.Tx, in Interaction,
 // another one is open.
 func (d *Diary) ChangePlaythrough(ctx context.Context, tx pgx.Tx, in Interaction, g Game, id int64, e Event) ([]Operation, error) {
 	r := d.recorder(tx, in)
-	row, err := r.findGame(ctx, g)
-	if err != nil {
-		return nil, fmt.Errorf("find game: %w", err)
-	}
-	r.title = row.Title
-	history, err := r.history(ctx, row.ID)
+	current, history, err := r.findPlaythrough(ctx, g, id)
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(history, func(p Playthrough) bool { return p.ID == id })
-	if i < 0 {
-		return nil, fmt.Errorf("the game has no playthrough %d", id)
-	}
 	change := transitions[e.Kind]
-	if !slices.Contains(change.from, history[i].Status) {
+	if !slices.Contains(change.from, current.Status) {
 		return nil, ErrInvalidTransition
 	}
 	// Only resuming can happen to one that is not the open one.
@@ -191,6 +193,68 @@ func (d *Diary) ChangePlaythrough(ctx context.Context, tx pgx.Tx, in Interaction
 		return nil, err
 	}
 	return r.done, nil
+}
+
+// AddMilestone registers e, a milestone, in the playthrough of g with the given
+// ID, whatever its state. With no ID, for a game without playthroughs, it creates
+// a finished one whose days are unknown, adding the game to the library if needed.
+func (d *Diary) AddMilestone(ctx context.Context, tx pgx.Tx, in Interaction, g Game, id int64, e Event) ([]Operation, error) {
+	if e.Kind != Completed && e.Kind != Platinum && e.Kind != HundredPercent {
+		return nil, fmt.Errorf("%s is not a milestone", e.Kind)
+	}
+	r := d.recorder(tx, in)
+	if id == 0 {
+		var err error
+		if id, err = r.createPastPlaythrough(ctx, g); err != nil {
+			return nil, err
+		}
+	} else if _, _, err := r.findPlaythrough(ctx, g, id); err != nil {
+		return nil, err
+	}
+	if err := r.recordEvent(ctx, id, e); err != nil {
+		return nil, err
+	}
+	return r.done, nil
+}
+
+// createPastPlaythrough creates the finished playthrough that holds what is told
+// about a game without any.
+func (r *recorder) createPastPlaythrough(ctx context.Context, g Game) (int64, error) {
+	entryID, err := r.ensureLibraryEntry(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	return r.createPlaythrough(ctx, entryID, StatusFinished)
+}
+
+func (r *recorder) createPlaythrough(ctx context.Context, entryID int64, s Status) (int64, error) {
+	id, err := r.q.CreatePlaythrough(ctx, db.CreatePlaythroughParams{LibraryEntryID: entryID, Status: string(s), Now: r.now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrOpenPlaythrough
+	}
+	if err != nil {
+		return 0, fmt.Errorf("create playthrough: %w", err)
+	}
+	return id, r.record(ctx, Operation{Kind: PlaythroughCreated, TargetID: id, Status: s})
+}
+
+// findPlaythrough returns the playthrough of g with the given ID, which the
+// changes will be about, and all those of the game.
+func (r *recorder) findPlaythrough(ctx context.Context, g Game, id int64) (Playthrough, History, error) {
+	row, err := r.findGame(ctx, g)
+	if err != nil {
+		return Playthrough{}, nil, fmt.Errorf("find game: %w", err)
+	}
+	r.title = row.Title
+	history, err := r.history(ctx, row.ID)
+	if err != nil {
+		return Playthrough{}, nil, err
+	}
+	i := slices.IndexFunc(history, func(p Playthrough) bool { return p.ID == id })
+	if i < 0 {
+		return Playthrough{}, nil, fmt.Errorf("the game has no playthrough %d", id)
+	}
+	return history[i], history, nil
 }
 
 // recordEvent adds e to the history of a playthrough.
