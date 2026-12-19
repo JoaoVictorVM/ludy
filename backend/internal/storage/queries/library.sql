@@ -28,11 +28,21 @@ INSERT INTO games (source, title, created_at)
 VALUES ('manual', @title, @now)
 RETURNING *;
 
--- name: CreateIGDBGame :one
+-- name: CreateIGDBGame :exec
+-- UpdateIGDBGame fills in what else the catalog tells.
+INSERT INTO games (source, igdb_id, title, created_at)
+VALUES ('igdb', @igdb_id::bigint, @title, @now);
+
+-- name: UpdateIGDBGame :one
 -- metadata_updated_at is null when the catalog could not tell everything.
-INSERT INTO games (source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at)
-VALUES ('igdb', @igdb_id::bigint, @title, @description, @cover_url, @release_year, @genres, @themes, @platforms, @metadata_updated_at, @now)
+UPDATE games
+SET title = @title, description = @description, cover_url = @cover_url, release_year = @release_year,
+    genres = @genres, themes = @themes, platforms = @platforms, metadata_updated_at = @metadata_updated_at
+WHERE igdb_id = @igdb_id::bigint
 RETURNING *;
+
+-- name: DeleteIGDBCompletionEstimates :exec
+DELETE FROM game_completion_estimates WHERE game_id = @game_id AND source = 'igdb';
 
 -- name: CreateIGDBCompletionEstimate :exec
 INSERT INTO game_completion_estimates (game_id, mode, source, duration_seconds, submissions, updated_at)

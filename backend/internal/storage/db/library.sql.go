@@ -35,55 +35,21 @@ func (q *Queries) CreateIGDBCompletionEstimate(ctx context.Context, arg CreateIG
 	return err
 }
 
-const createIGDBGame = `-- name: CreateIGDBGame :one
-INSERT INTO games (source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at)
-VALUES ('igdb', $1::bigint, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at
+const createIGDBGame = `-- name: CreateIGDBGame :exec
+INSERT INTO games (source, igdb_id, title, created_at)
+VALUES ('igdb', $1::bigint, $2, $3)
 `
 
 type CreateIGDBGameParams struct {
-	IgdbID            int64
-	Title             string
-	Description       pgtype.Text
-	CoverUrl          pgtype.Text
-	ReleaseYear       pgtype.Int4
-	Genres            []byte
-	Themes            []byte
-	Platforms         []byte
-	MetadataUpdatedAt pgtype.Timestamptz
-	Now               pgtype.Timestamptz
+	IgdbID int64
+	Title  string
+	Now    pgtype.Timestamptz
 }
 
-// metadata_updated_at is null when the catalog could not tell everything.
-func (q *Queries) CreateIGDBGame(ctx context.Context, arg CreateIGDBGameParams) (Game, error) {
-	row := q.db.QueryRow(ctx, createIGDBGame,
-		arg.IgdbID,
-		arg.Title,
-		arg.Description,
-		arg.CoverUrl,
-		arg.ReleaseYear,
-		arg.Genres,
-		arg.Themes,
-		arg.Platforms,
-		arg.MetadataUpdatedAt,
-		arg.Now,
-	)
-	var i Game
-	err := row.Scan(
-		&i.ID,
-		&i.Source,
-		&i.IgdbID,
-		&i.Title,
-		&i.Description,
-		&i.CoverUrl,
-		&i.ReleaseYear,
-		&i.Genres,
-		&i.Themes,
-		&i.Platforms,
-		&i.MetadataUpdatedAt,
-		&i.CreatedAt,
-	)
-	return i, err
+// UpdateIGDBGame fills in what else the catalog tells.
+func (q *Queries) CreateIGDBGame(ctx context.Context, arg CreateIGDBGameParams) error {
+	_, err := q.db.Exec(ctx, createIGDBGame, arg.IgdbID, arg.Title, arg.Now)
+	return err
 }
 
 const createLibraryEntry = `-- name: CreateLibraryEntry :one
@@ -156,6 +122,15 @@ func (q *Queries) CreatePlayLaterEntry(ctx context.Context, arg CreatePlayLaterE
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const deleteIGDBCompletionEstimates = `-- name: DeleteIGDBCompletionEstimates :exec
+DELETE FROM game_completion_estimates WHERE game_id = $1 AND source = 'igdb'
+`
+
+func (q *Queries) DeleteIGDBCompletionEstimates(ctx context.Context, gameID int64) error {
+	_, err := q.db.Exec(ctx, deleteIGDBCompletionEstimates, gameID)
+	return err
 }
 
 const findLibraryGames = `-- name: FindLibraryGames :many
@@ -337,4 +312,55 @@ func (q *Queries) RecordOperation(ctx context.Context, arg RecordOperationParams
 		arg.Now,
 	)
 	return err
+}
+
+const updateIGDBGame = `-- name: UpdateIGDBGame :one
+UPDATE games
+SET title = $1, description = $2, cover_url = $3, release_year = $4,
+    genres = $5, themes = $6, platforms = $7, metadata_updated_at = $8
+WHERE igdb_id = $9::bigint
+RETURNING id, source, igdb_id, title, description, cover_url, release_year, genres, themes, platforms, metadata_updated_at, created_at
+`
+
+type UpdateIGDBGameParams struct {
+	Title             string
+	Description       pgtype.Text
+	CoverUrl          pgtype.Text
+	ReleaseYear       pgtype.Int4
+	Genres            []byte
+	Themes            []byte
+	Platforms         []byte
+	MetadataUpdatedAt pgtype.Timestamptz
+	IgdbID            int64
+}
+
+// metadata_updated_at is null when the catalog could not tell everything.
+func (q *Queries) UpdateIGDBGame(ctx context.Context, arg UpdateIGDBGameParams) (Game, error) {
+	row := q.db.QueryRow(ctx, updateIGDBGame,
+		arg.Title,
+		arg.Description,
+		arg.CoverUrl,
+		arg.ReleaseYear,
+		arg.Genres,
+		arg.Themes,
+		arg.Platforms,
+		arg.MetadataUpdatedAt,
+		arg.IgdbID,
+	)
+	var i Game
+	err := row.Scan(
+		&i.ID,
+		&i.Source,
+		&i.IgdbID,
+		&i.Title,
+		&i.Description,
+		&i.CoverUrl,
+		&i.ReleaseYear,
+		&i.Genres,
+		&i.Themes,
+		&i.Platforms,
+		&i.MetadataUpdatedAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
