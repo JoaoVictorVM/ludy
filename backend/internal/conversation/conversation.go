@@ -21,7 +21,7 @@ import (
 )
 
 // Greeting is the answer to /start.
-const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar ou quer jogar, ou /ajuda para ver os comandos."
+const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar, quer jogar ou está jogando, ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
 const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/ajuda - mostra esta lista"
@@ -121,7 +121,11 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 	if err != nil {
 		return telegram.Message{}, fmt.Errorf("find user: %w", err)
 	}
-	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID}
+	location, err := time.LoadLocation(user.Timezone)
+	if err != nil {
+		return telegram.Message{}, fmt.Errorf("load time zone: %w", err)
+	}
+	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID, Location: location}
 	if u.Tap != nil {
 		return h.registration.Tap(ctx, tx, in, u.Tap.Data)
 	}
