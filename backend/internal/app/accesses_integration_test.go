@@ -235,3 +235,14 @@ func saveAtOnce(t *testing.T, bot *apptest.Bot, updateID int64, title, button st
 func nonEmpty(values ...string) []string {
 	return slices.DeleteFunc(values, func(v string) bool { return v == "" })
 }
+
+func TestSkippingCanBeTyped(t *testing.T) {
+	bot := apptest.Start(t)
+	tap(t, bot, 2, say(t, bot, 1, "/registrar Hades"), "Peguei emprestado")
+
+	for id := int64(3); id <= 6; id++ {
+		say(t, bot, id, "Pular")
+	}
+
+	wantRows(t, bot, storedAccesses, "Hades|borrowed|active|-|-|-|-|-")
+}

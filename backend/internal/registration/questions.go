@@ -39,6 +39,9 @@ const (
 	answerSave = "save" // skips the remaining questions too
 )
 
+// skipLabel is the button that skips a question. Typing it does the same.
+const skipLabel = "Pular"
+
 const (
 	// maxAnswer bounds the answers typed, in characters, so that the summary fits
 	// in Telegram's limit.
@@ -101,7 +104,7 @@ func (p *progress) question(notice string) telegram.Message {
 	case stepDue:
 		text = "Até quando você precisa devolver? Envie a data como dd/mm/aaaa."
 	}
-	skip := offer("Pular", answerSkip)
+	skip := offer(skipLabel, answerSkip)
 	all := questions[p.state.Event]
 	if p.step != all[len(all)-1] { // in the last question both would do the same
 		skip = append(skip, offer("Salvar assim", answerSave)...)
@@ -139,6 +142,9 @@ func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interactio
 // when it does not serve.
 func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
 	value := strings.Join(strings.Fields(typed), " ")
+	if strings.EqualFold(value, skipLabel) {
+		return w.askNext(ctx, tx, in, p)
+	}
 	switch p.step {
 	case stepFormat:
 		return p.question(""), nil
