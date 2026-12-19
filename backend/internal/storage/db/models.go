@@ -77,6 +77,22 @@ type PlayLaterEntry struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+type Playthrough struct {
+	ID             int64
+	LibraryEntryID int64
+	Status         string
+	CreatedAt      pgtype.Timestamptz
+}
+
+type PlaythroughEvent struct {
+	ID            int64
+	PlaythroughID int64
+	Kind          string
+	OccurredOn    pgtype.Date
+	Reason        pgtype.Text
+	RecordedAt    pgtype.Timestamptz
+}
+
 type ProcessedUpdate struct {
 	UpdateID   int64
 	ReceivedAt pgtype.Timestamptz

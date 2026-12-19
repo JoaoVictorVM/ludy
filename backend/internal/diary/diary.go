@@ -23,6 +23,8 @@ import (
 type Interaction struct {
 	UserID   int64
 	UpdateID int64
+	// Location is the user's time zone.
+	Location *time.Location
 }
 
 // Game is the game an operation is about: one already in the library when ID is
@@ -41,13 +43,16 @@ type Kind string
 
 // The kinds of operation. Each names the table of the operation's target.
 const (
-	ManualGameCreated   Kind = "manual_game_created"   // games
-	CatalogGameCreated  Kind = "catalog_game_created"  // games
-	LibraryEntryCreated Kind = "library_entry_created" // library_entries
-	PlayLaterCreated    Kind = "play_later_created"    // play_later_entries
-	AccessCreated       Kind = "access_created"        // game_accesses
-	WishCreated         Kind = "wish_created"          // purchase_wishes
-	WishResolved        Kind = "wish_resolved"         // purchase_wishes
+	ManualGameCreated       Kind = "manual_game_created"       // games
+	CatalogGameCreated      Kind = "catalog_game_created"      // games
+	LibraryEntryCreated     Kind = "library_entry_created"     // library_entries
+	PlayLaterCreated        Kind = "play_later_created"        // play_later_entries
+	PlayLaterResolved       Kind = "play_later_resolved"       // play_later_entries
+	AccessCreated           Kind = "access_created"            // game_accesses
+	WishCreated             Kind = "wish_created"              // purchase_wishes
+	WishResolved            Kind = "wish_resolved"             // purchase_wishes
+	PlaythroughCreated      Kind = "playthrough_created"       // playthroughs
+	PlaythroughEventCreated Kind = "playthrough_event_created" // playthrough_events
 )
 
 // AccessType is how the user has access to a game.
@@ -97,6 +102,8 @@ type Operation struct {
 	Access Access
 	// Wish is the one created or resolved, in WishCreated and WishResolved.
 	Wish Wish
+	// Event is the one created, in PlaythroughEventCreated.
+	Event Event
 }
 
 // operationData is what an operation stores besides its kind and target.
@@ -289,27 +296,29 @@ func (r *recorder) ensureGame(ctx context.Context, g Game) (int64, error) {
 // findOrCreateGame returns the row of g and, if it had to be created, the kind
 // of operation that was.
 func (r *recorder) findOrCreateGame(ctx context.Context, g Game) (db.Game, Kind, error) {
+	row, err := r.findGame(ctx, g)
+	switch {
+	case g.ID != 0 || !errors.Is(err, pgx.ErrNoRows):
+		return row, "", err
+	case !g.Manual():
+		row, err = r.createCatalogGame(ctx, g.Game)
+		return row, CatalogGameCreated, err
+	default:
+		row, err = r.q.CreateManualGame(ctx, db.CreateManualGameParams{Title: g.Title, Now: r.now})
+		return row, ManualGameCreated, err
+	}
+}
+
+// findGame returns the row of g, or pgx.ErrNoRows when it is not stored.
+func (r *recorder) findGame(ctx context.Context, g Game) (db.Game, error) {
 	switch {
 	case g.ID != 0:
-		row, err := r.q.GetGame(ctx, g.ID)
-		return row, "", err
-
+		return r.q.GetGame(ctx, g.ID)
 	case !g.Manual():
-		row, err := r.q.GetGameByIGDBID(ctx, g.IGDBID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			row, err = r.createCatalogGame(ctx, g.Game)
-			return row, CatalogGameCreated, err
-		}
-		return row, "", err
-
+		return r.q.GetGameByIGDBID(ctx, g.IGDBID)
 	default:
 		// The same title typed again is the same game.
-		row, err := r.q.FindManualLibraryGame(ctx, db.FindManualLibraryGameParams{UserID: r.in.UserID, Title: g.Title})
-		if errors.Is(err, pgx.ErrNoRows) {
-			row, err = r.q.CreateManualGame(ctx, db.CreateManualGameParams{Title: g.Title, Now: r.now})
-			return row, ManualGameCreated, err
-		}
-		return row, "", err
+		return r.q.FindManualLibraryGame(ctx, db.FindManualLibraryGameParams{UserID: r.in.UserID, Title: g.Title})
 	}
 }
 

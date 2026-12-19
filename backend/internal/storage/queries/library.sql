@@ -74,6 +74,12 @@ VALUES (@library_entry_id, @now)
 ON CONFLICT (library_entry_id) WHERE status = 'active' DO NOTHING
 RETURNING id;
 
+-- name: ResolvePlayLaterEntries :many
+-- At most one is active.
+UPDATE play_later_entries SET status = 'resolved'
+WHERE library_entry_id = @library_entry_id AND status = 'active'
+RETURNING id;
+
 -- name: CreateGameAccess :one
 INSERT INTO game_accesses (library_entry_id, type, platform, store, format, lender, due_on, created_at)
 VALUES (@library_entry_id, @type, @platform, @store, @format, @lender, @due_on, @now)

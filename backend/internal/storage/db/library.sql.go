@@ -408,6 +408,33 @@ func (q *Queries) RecordOperation(ctx context.Context, arg RecordOperationParams
 	return err
 }
 
+const resolvePlayLaterEntries = `-- name: ResolvePlayLaterEntries :many
+UPDATE play_later_entries SET status = 'resolved'
+WHERE library_entry_id = $1 AND status = 'active'
+RETURNING id
+`
+
+// At most one is active.
+func (q *Queries) ResolvePlayLaterEntries(ctx context.Context, libraryEntryID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, resolvePlayLaterEntries, libraryEntryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const resolvePurchaseWishes = `-- name: ResolvePurchaseWishes :many
 UPDATE purchase_wishes SET status = 'resolved'
 WHERE library_entry_id = $1 AND status = 'active'
