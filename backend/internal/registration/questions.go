@@ -15,8 +15,9 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
-// The steps that ask something optional.
+// The steps that ask about the event. Only stepDuration needs an answer.
 const (
+	stepDuration = "duration"
 	stepPlatform = "platform"
 	stepStore    = "store"
 	stepFormat   = "format"
@@ -29,7 +30,7 @@ const (
 	stepCloseReason = "close_reason"
 )
 
-// questions holds the optional questions about each event that has any, in the
+// questions holds the questions about each event that has any, in the
 // order they are asked.
 var questions = map[string][]string{
 	actionOwned:          {stepPlatform, stepStore, stepFormat},
@@ -45,9 +46,11 @@ var questions = map[string][]string{
 	actionCompleted:      {stepOccurred},
 	actionPlatinum:       {stepOccurred},
 	actionHundredPercent: {stepOccurred},
+	actionSession:        {stepDuration, stepOccurred},
+	actionTotal:          {stepDuration, stepOccurred},
 }
 
-// questions returns the optional questions about the event chosen, in order.
+// questions returns the questions about the event chosen, in order.
 func (p *progress) questions() []string {
 	all := questions[p.state.Event]
 	switch p.state.CloseWith {
@@ -88,8 +91,8 @@ const (
 	storedDate = time.DateOnly // in state.Answers
 )
 
-// asking reports whether the workflow waits for the answer to an optional
-// question.
+// asking reports whether the workflow waits for the answer to a question
+// about the event.
 func (p *progress) asking() bool { return slices.Contains(p.questions(), p.step) }
 
 // askNext asks the question after the current step, or saves after the last.
@@ -123,6 +126,12 @@ func (p *progress) question(notice string) telegram.Message {
 		return []telegram.Button{p.button(label, p.step+":"+value)}
 	}
 	switch p.step {
+	case stepDuration:
+		text = "Quanto tempo você jogou?"
+		if p.state.Event == actionTotal {
+			text = "Quantas horas você tem no total?"
+		}
+		text += " Envie como 2h30, 45min ou 1,5 (em horas)."
 	case stepPlatform:
 		text = "Em qual plataforma? Envie o nome."
 		platforms := p.state.Game.Platforms
@@ -150,21 +159,26 @@ func (p *progress) question(notice string) telegram.Message {
 	case stepCloseReason, stepReason:
 		text = "Por qual motivo você " + p.did() + "? Envie em poucas palavras."
 	}
-	skip := offer(p.skipLabel(), answerSkip)
-	all := p.questions()
-	if p.step != all[len(all)-1] { // in the last question both would do the same
-		skip = append(skip, offer("Salvar assim", answerSave)...)
+	if p.step != stepDuration {
+		skip := offer(p.skipLabel(), answerSkip)
+		all := p.questions()
+		if p.step != all[len(all)-1] { // in the last question both would do the same
+			skip = append(skip, offer("Salvar assim", answerSave)...)
+		}
+		rows = append(rows, skip)
 	}
 	if notice != "" {
 		text = notice + "\n\n" + text
 	}
-	return telegram.Message{Text: text, Buttons: p.buttons(append(rows, skip)...)}
+	return telegram.Message{Text: text, Buttons: p.buttons(rows...)}
 }
 
 // answerTap takes the answer of a button of the current question. It reports
 // false when there is no such answer.
 func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, value string) (telegram.Message, bool, error) {
 	switch {
+	case p.step == stepDuration:
+		return telegram.Message{}, false, nil // it has no buttons
 	case value == answerSkip:
 	case value == answerSave:
 		m, err := w.save(ctx, tx, in, p)
@@ -192,7 +206,7 @@ func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interactio
 // when it does not serve.
 func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
 	value := strings.Join(strings.Fields(typed), " ")
-	if strings.EqualFold(value, p.skipLabel()) {
+	if p.step != stepDuration && strings.EqualFold(value, p.skipLabel()) {
 		return w.askNext(ctx, tx, in, p)
 	}
 	if p.askingDay() {
@@ -203,6 +217,12 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 		}
 	}
 	switch p.step {
+	case stepDuration:
+		d, ok := parseDuration(value)
+		if !ok {
+			return p.question("Não entendi esse tempo."), nil
+		}
+		value = d.String()
 	case stepFormat:
 		return p.question(""), nil
 	case stepDue, stepClosed, stepOccurred:
@@ -227,11 +247,8 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 	return w.askNext(ctx, tx, in, p)
 }
 
-// today returns the user's current day, at midnight UTC as every date is.
-func (w *Workflow) today(in diary.Interaction) time.Time {
-	year, month, day := w.clock.Now().In(in.Location).Date()
-	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-}
+// today returns the user's current day.
+func (w *Workflow) today(in diary.Interaction) time.Time { return in.Day(w.clock.Now()) }
 
 // answer remembers the answer to the current question.
 func (p *progress) answer(value string) {
@@ -261,13 +278,23 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 			return telegram.Message{}, err
 		}
 		done, err = w.diary.AddAccess(ctx, tx, in, p.state.Game, access)
+	case actionSession, actionTotal:
+		done, err = w.savePlayedTime(ctx, tx, in, p)
 	default:
 		done, err = w.savePlaythroughEvent(ctx, tx, in, p)
 	}
 	if err != nil {
 		return telegram.Message{}, err
 	}
-	return telegram.Message{Text: summary(done)}, w.finish(ctx, tx, in)
+	text := summary(done)
+	if p.record() && p.state.Playthrough != 0 {
+		played, err := w.diary.Playtime(ctx, tx, in, p.state.Playthrough)
+		if err != nil {
+			return telegram.Message{}, err
+		}
+		text += describePlaytime(played)
+	}
+	return telegram.Message{Text: text}, w.finish(ctx, tx, in)
 }
 
 // day returns the date answered in step, zero when it was not.

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 )
@@ -262,7 +261,7 @@ func (r *recorder) recordEvent(ctx context.Context, playthroughID int64, e Event
 	id, err := r.q.CreatePlaythroughEvent(ctx, db.CreatePlaythroughEventParams{
 		PlaythroughID: playthroughID,
 		Kind:          string(e.Kind),
-		OccurredOn:    pgtype.Date{Time: e.OccurredOn, Valid: !e.OccurredOn.IsZero()},
+		OccurredOn:    optionalDate(e.OccurredOn),
 		Reason:        optionalText(e.Reason),
 		Now:           r.now,
 	})
