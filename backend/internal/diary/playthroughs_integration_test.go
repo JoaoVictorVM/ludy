@@ -59,6 +59,10 @@ func TestPlaythroughEventsThatCannotHappenAreRefused(t *testing.T) {
 		{"abandon one finished", func() error { return change(0, diary.Abandoned) }, diary.ErrInvalidTransition},
 		{"start another", start, nil},
 		{"resume the first with another open", func() error { return change(0, diary.Resumed) }, diary.ErrOpenPlaythrough},
+		{"milestone without telling which playthrough", func() error {
+			_, err := d.AddMilestone(ctx, tx, in, game, 0, diary.Event{Kind: diary.Completed})
+			return err
+		}, diary.ErrPlaythroughNotTold},
 		{"begin one that exists", func() error { return change(1, diary.Started) }, diary.ErrInvalidTransition},
 	} {
 		if err := step.do(); !errors.Is(err, step.want) {

@@ -45,6 +45,9 @@ const (
 	HundredPercent EventKind = "hundred_percent"
 )
 
+// Milestone reports whether k is a milestone.
+func (k EventKind) Milestone() bool { return k == Completed || k == Platinum || k == HundredPercent }
+
 // transitions tells, of each event that changes a playthrough, the states it may
 // happen in and the one it leads to.
 var transitions = map[EventKind]struct {
@@ -122,20 +125,15 @@ var (
 	// ErrInvalidTransition means that the event cannot happen to the playthrough
 	// in its current state.
 	ErrInvalidTransition = errors.New("the event cannot happen to the playthrough")
+	// ErrPlaythroughNotTold means that the game has playthroughs and it was not
+	// told which one the record is about.
+	ErrPlaythroughNotTold = errors.New("which playthrough was not told")
 )
 
 // Playthroughs returns the playthroughs of a game, none when it is not in the
 // user's library.
 func (d *Diary) Playthroughs(ctx context.Context, tx pgx.Tx, in Interaction, g Game) (History, error) {
-	r := d.recorder(tx, in)
-	row, err := r.findGame(ctx, g)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find game: %w", err)
-	}
-	return r.history(ctx, row.ID)
+	return d.recorder(tx, in).playthroughs(ctx, g)
 }
 
 // StartPlaythrough begins a new playthrough of a game with e, Started or
@@ -198,7 +196,7 @@ func (d *Diary) ChangePlaythrough(ctx context.Context, tx pgx.Tx, in Interaction
 // ID, whatever its state. With no ID, for a game without playthroughs, it creates
 // a finished one whose days are unknown, adding the game to the library if needed.
 func (d *Diary) AddMilestone(ctx context.Context, tx pgx.Tx, in Interaction, g Game, id int64, e Event) ([]Operation, error) {
-	if e.Kind != Completed && e.Kind != Platinum && e.Kind != HundredPercent {
+	if !e.Kind.Milestone() {
 		return nil, fmt.Errorf("%s is not a milestone", e.Kind)
 	}
 	r := d.recorder(tx, in)
@@ -217,8 +215,15 @@ func (d *Diary) AddMilestone(ctx context.Context, tx pgx.Tx, in Interaction, g G
 }
 
 // createPastPlaythrough creates the finished playthrough that holds what is told
-// about a game without any.
+// about a game without any. It fails with ErrPlaythroughNotTold when g has some.
 func (r *recorder) createPastPlaythrough(ctx context.Context, g Game) (int64, error) {
+	history, err := r.playthroughs(ctx, g)
+	if err != nil {
+		return 0, err
+	}
+	if len(history) > 0 {
+		return 0, ErrPlaythroughNotTold
+	}
 	entryID, err := r.ensureLibraryEntry(ctx, g)
 	if err != nil {
 		return 0, err
@@ -269,6 +274,18 @@ func (r *recorder) recordEvent(ctx context.Context, playthroughID int64, e Event
 		return fmt.Errorf("create playthrough event: %w", err)
 	}
 	return r.record(ctx, Operation{Kind: PlaythroughEventCreated, TargetID: id, Event: e})
+}
+
+// playthroughs is Diary.Playthroughs.
+func (r *recorder) playthroughs(ctx context.Context, g Game) (History, error) {
+	row, err := r.findGame(ctx, g)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find game: %w", err)
+	}
+	return r.history(ctx, row.ID)
 }
 
 func (r *recorder) history(ctx context.Context, gameID int64) (History, error) {

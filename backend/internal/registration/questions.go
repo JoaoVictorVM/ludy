@@ -287,7 +287,7 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 		return telegram.Message{}, err
 	}
 	text := summary(done)
-	if p.record() && p.state.Playthrough != 0 {
+	if p.keepsState() && p.state.Playthrough != 0 {
 		played, err := w.diary.Playtime(ctx, tx, in, p.state.Playthrough)
 		if err != nil {
 			return telegram.Message{}, err

@@ -72,18 +72,16 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 
 // candidates returns the playthroughs the event may be about.
 func (p *progress) candidates(history diary.History) []diary.Playthrough {
-	if p.record() {
+	if p.keepsState() {
 		return history.ForRecord()
 	}
 	return history.Candidates(diary.EventKind(p.state.Event))
 }
 
-func (p *progress) milestone() bool {
-	return p.state.Event == actionCompleted || p.state.Event == actionPlatinum || p.state.Event == actionHundredPercent
-}
+func (p *progress) milestone() bool { return diary.EventKind(p.state.Event).Milestone() }
 
-// record reports whether the event leaves the state of the playthrough as it is.
-func (p *progress) record() bool {
+// keepsState reports whether the event leaves the state of the playthrough as it is.
+func (p *progress) keepsState() bool {
 	return p.milestone() || p.state.Event == actionSession || p.state.Event == actionTotal
 }
 
