@@ -1,6 +1,7 @@
 // Package diary holds the domain operations on the user's library. They take
 // resolved arguments and know nothing about Telegram, so that commands and the
-// AI share the same rules.
+// AI share the same rules. It also holds the job that refreshes what the catalog
+// tells about the games.
 package diary
 
 import (
