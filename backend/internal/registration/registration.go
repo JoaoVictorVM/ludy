@@ -39,7 +39,8 @@ const (
 	maxPlatforms = 4
 )
 
-// The steps of the workflow, each named after what it waits for.
+// The steps of the workflow, each named after what it waits for. The optional
+// questions, in questions.go, are steps too.
 const (
 	stepTitle = "title"
 	stepGame  = "game"
@@ -52,6 +53,11 @@ const (
 	actionGame      = "game" // followed by the index in state.Options
 	actionManual    = "manual"
 	actionPlayLater = "play_later"
+	// These have optional questions. Those of accesses are named after the type.
+	actionOwned        = string(diary.Owned)
+	actionSubscription = string(diary.Subscription)
+	actionBorrowed     = string(diary.Borrowed)
+	actionWish         = "wish"
 )
 
 // staleButtons answers a tap on a button of a step or workflow that is over.
@@ -65,6 +71,11 @@ type state struct {
 	Options []diary.Game `json:"options,omitempty"`
 	// Game is the one chosen.
 	Game diary.Game `json:"game"`
+	// Event is the action of the button that told what to register, when it has
+	// optional questions.
+	Event string `json:"event,omitempty"`
+	// Answers holds the optional questions answered, by step.
+	Answers map[string]string `json:"answers,omitempty"`
 }
 
 // progress is the workflow a user has under way.
@@ -108,15 +119,21 @@ func (w *Workflow) Start(ctx context.Context, tx pgx.Tx, in diary.Interaction, t
 	return w.findGame(ctx, tx, in, p, title)
 }
 
-// Text takes a message as the title of the game, if the workflow is waiting for
-// one. Otherwise it reports false.
+// Text takes a message as the title of the game or the answer to a question, if
+// the workflow is waiting for one. Otherwise it reports false.
 func (w *Workflow) Text(ctx context.Context, tx pgx.Tx, in diary.Interaction, text string) (telegram.Message, bool, error) {
 	p, err := w.load(ctx, tx, in)
-	if err != nil || p == nil || p.step != stepTitle {
+	switch {
+	case err != nil || p == nil:
 		return telegram.Message{}, false, err
+	case p.step == stepTitle:
+		m, err := w.findGame(ctx, tx, in, p, text)
+		return m, true, err
+	case p.asking():
+		m, err := w.answerText(ctx, tx, in, p, text)
+		return m, true, err
 	}
-	m, err := w.findGame(ctx, tx, in, p, text)
-	return m, true, err
+	return telegram.Message{}, false, nil
 }
 
 // Tap handles a tap on one of the workflow's buttons.
@@ -157,6 +174,16 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 			return telegram.Message{Text: p.state.Game.Title + " já estava entre suas intenções de jogar. Nada mudou."}, w.finish(ctx, tx, in)
 		}
 		return telegram.Message{Text: summary(done)}, w.finish(ctx, tx, in)
+
+	case p.step == stepEvent && questions[action] != nil:
+		p.state.Event = action
+		return w.askNext(ctx, tx, in, p)
+
+	// Named after the question, so that the buttons of an earlier one do nothing.
+	case action == p.step && p.asking():
+		if m, ok, err := w.answerTap(ctx, tx, in, p, argument); err != nil || ok {
+			return m, err
+		}
 	}
 	return stale, nil
 }
@@ -248,8 +275,13 @@ func (w *Workflow) askEvent(ctx context.Context, tx pgx.Tx, p *progress, g diary
 	}
 	p.state = state{Game: g}
 	return telegram.Message{
-		Text:    text + "\n\nO que você quer registrar?",
-		Buttons: p.buttons([]telegram.Button{p.button("Quero jogar", actionPlayLater)}),
+		Text: text + "\n\nO que você quer registrar?",
+		Buttons: p.buttons(
+			[]telegram.Button{p.button("Comprei", actionOwned)},
+			[]telegram.Button{p.button("Tenho por assinatura", actionSubscription)},
+			[]telegram.Button{p.button("Peguei emprestado", actionBorrowed)},
+			[]telegram.Button{p.button("Quero comprar", actionWish), p.button("Quero jogar", actionPlayLater)},
+		),
 	}, w.advance(ctx, tx, p, stepEvent)
 }
 
@@ -354,6 +386,12 @@ func summary(done []diary.Operation) string {
 			text.WriteString("\n- " + op.GameTitle + ": adicionado à biblioteca")
 		case diary.PlayLaterCreated:
 			text.WriteString("\n- " + op.GameTitle + ": intenção de jogar")
+		case diary.AccessCreated:
+			text.WriteString("\n- " + op.GameTitle + ": " + describeAccess(op.Access))
+		case diary.WishCreated:
+			text.WriteString("\n- " + op.GameTitle + ": desejo de compra" + inParentheses(op.Wish.Platform, op.Wish.Store))
+		case diary.WishResolved:
+			text.WriteString("\n- " + op.GameTitle + ": desejo de compra resolvido" + inParentheses(op.Wish.Platform, op.Wish.Store))
 		case diary.CatalogGameCreated:
 			// Caching the catalog's data is not something the user registered.
 		}
