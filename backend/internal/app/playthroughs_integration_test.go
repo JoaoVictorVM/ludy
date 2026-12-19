@@ -248,6 +248,9 @@ func TestStartingWithAnOpenPlaythroughAsksToCloseIt(t *testing.T) {
 			question = tap(t, bot, 32, question, tt.close)
 			wantText(t, question, tt.closed)
 			question = tap(t, bot, 33, question, "Ontem")
+			if tt.close == "Abandonar" {
+				question = tap(t, bot, 35, question, "Pular") // the reason
+			}
 			wantText(t, question, tt.question)
 			if n := count(t, bot, "playthroughs"); n != 1 {
 				t.Error("something was saved before the last answer")
@@ -278,6 +281,21 @@ func TestResumingAnotherPlaythroughAsksToCloseTheOpenOne(t *testing.T) {
 
 	wantText(t, summary, "Hades: jogatina encerrada\n- Hades: jogatina retomada (em 14/12/2026, motivo: Saudade)")
 	wantRows(t, bot, storedPlaythroughs, "Hades|finished", "Hades|playing", "Hades|finished")
+}
+
+func TestAbandoningTheOpenPlaythroughToStartAnotherTakesAReason(t *testing.T) {
+	bot := apptest.Start(t)
+	bot.Catalog.Add(hades)
+	playthroughToday(t, bot, 1, "Comecei")
+
+	question := tap(t, bot, 12, tap(t, bot, 11, say(t, bot, 10, "/registrar Hades"), "Rejoguei"), "Abandonar")
+	question = tap(t, bot, 13, question, "Hoje")
+	wantText(t, question, "Por qual motivo você abandonou a jogatina que estava aberta?")
+	question = say(t, bot, 14, "Perdi o save")
+	wantText(t, question, "Quando você começou a rejogar?")
+	wantText(t, tap(t, bot, 15, question, "Não sei"), "jogatina abandonada (em 14/12/2026, motivo: Perdi o save)")
+
+	wantRows(t, bot, storedEvents, "1|started|2026-12-14|-", "1|abandoned|2026-12-14|Perdi o save", "2|replayed|-|-")
 }
 
 func TestCancelingKeepsTheOpenPlaythrough(t *testing.T) {

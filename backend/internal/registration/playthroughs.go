@@ -39,7 +39,7 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 		return telegram.Message{}, err
 	}
 	if p.state.Event == actionStarted || p.state.Event == actionReplayed {
-		return w.closeOpen(ctx, tx, in, p, history)
+		return w.askToCloseOpen(ctx, tx, in, p, history)
 	}
 
 	candidates := history.Candidates(diary.EventKind(p.state.Event))
@@ -48,7 +48,7 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 		return telegram.Message{Text: refusal(p.state.Game.Title, history)}, w.finish(ctx, tx, in)
 	case 1:
 		p.state.Playthrough = candidates[0].ID
-		return w.closeOpen(ctx, tx, in, p, history)
+		return w.askToCloseOpen(ctx, tx, in, p, history)
 	}
 	var text strings.Builder
 	text.WriteString("Qual jogatina?\n")
@@ -72,21 +72,21 @@ func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.In
 	for _, c := range history.Candidates(diary.EventKind(p.state.Event)) {
 		if strconv.FormatInt(c.ID, 10) == id {
 			p.state.Playthrough = c.ID
-			m, err := w.closeOpen(ctx, tx, in, p, history)
+			m, err := w.askToCloseOpen(ctx, tx, in, p, history)
 			return m, true, err
 		}
 	}
 	return telegram.Message{}, false, nil
 }
 
-// closeOpen asks how to close the open playthrough when the event is not about
+// askToCloseOpen asks how to close the open playthrough when the event is not about
 // it, since a game has only one open. Otherwise it goes on to the questions.
-func (w *Workflow) closeOpen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, history diary.History) (telegram.Message, error) {
+func (w *Workflow) askToCloseOpen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, history diary.History) (telegram.Message, error) {
 	open, ok := history.Open()
 	if !ok || open.ID == p.state.Playthrough {
 		return w.askNext(ctx, tx, in, p)
 	}
-	p.state.Open = open.ID
+	p.state.OpenPlaythrough = open.ID
 	return telegram.Message{
 		Text: p.state.Game.Title + " já tem uma jogatina aberta, " + statusTexts[open.Status] + ". Você quer encerrar ou abandonar essa antes?",
 		Buttons: p.buttons([]telegram.Button{
@@ -95,16 +95,26 @@ func (w *Workflow) closeOpen(ctx context.Context, tx pgx.Tx, in diary.Interactio
 	}, w.advance(ctx, tx, p, stepClose)
 }
 
+// did tells, after "você", what the user did that the current question is about.
+func (p *progress) did() string {
+	if p.step == stepClosed || p.step == stepCloseReason {
+		return eventTexts[p.state.CloseWith].did + " a jogatina que estava aberta"
+	}
+	return eventTexts[diary.EventKind(p.state.Event)].did
+}
+
 // savePlaythroughEvent registers the event, after closing the open playthrough
 // when the user was asked to.
 func (w *Workflow) savePlaythroughEvent(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) ([]diary.Operation, error) {
 	var closed []diary.Operation
-	if p.state.Close != "" {
+	if p.state.CloseWith != "" {
 		day, err := p.day(stepClosed)
 		if err != nil {
 			return nil, err
 		}
-		closed, err = w.diary.ChangePlaythrough(ctx, tx, in, p.state.Game, p.state.Open, diary.Event{Kind: p.state.Close, OccurredOn: day})
+		closed, err = w.diary.ChangePlaythrough(ctx, tx, in, p.state.Game, p.state.OpenPlaythrough, diary.Event{
+			Kind: p.state.CloseWith, OccurredOn: day, Reason: p.state.Answers[stepCloseReason],
+		})
 		if err != nil {
 			return nil, err
 		}

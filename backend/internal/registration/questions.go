@@ -22,9 +22,11 @@ const (
 	stepFormat   = "format"
 	stepLender   = "lender"
 	stepDue      = "due"
-	stepClosed   = "closed" // when the open playthrough was closed
 	stepOccurred = "occurred"
 	stepReason   = "reason"
+	// About closing the open playthrough.
+	stepClosed      = "closed"
+	stepCloseReason = "close_reason"
 )
 
 // questions holds the optional questions about each event that has any, in the
@@ -45,10 +47,14 @@ var questions = map[string][]string{
 // questions returns the optional questions about the event chosen, in order.
 func (p *progress) questions() []string {
 	all := questions[p.state.Event]
-	if p.state.Close != "" {
-		return append([]string{stepClosed}, all...)
+	switch p.state.CloseWith {
+	case diary.Finished:
+		return slices.Concat([]string{stepClosed}, all)
+	case diary.Abandoned:
+		return slices.Concat([]string{stepClosed, stepCloseReason}, all)
+	default:
+		return all
 	}
-	return all
 }
 
 // askingDay reports whether the current question is when something happened.
@@ -136,14 +142,10 @@ func (p *progress) question(notice string) telegram.Message {
 	case stepDue:
 		text = "Até quando você precisa devolver? Envie a data como dd/mm/aaaa."
 	case stepClosed, stepOccurred:
-		did := eventTexts[diary.EventKind(p.state.Event)].did
-		if p.step == stepClosed {
-			did = eventTexts[p.state.Close].did + " a jogatina que estava aberta"
-		}
-		text = "Quando você " + did + "? Escolha ou envie a data como dd/mm/aaaa."
+		text = "Quando você " + p.did() + "? Escolha ou envie a data como dd/mm/aaaa."
 		rows = append(rows, append(offer("Hoje", answerToday), offer("Ontem", answerYesterday)...))
-	case stepReason:
-		text = "Por qual motivo? Envie em poucas palavras."
+	case stepCloseReason, stepReason:
+		text = "Por qual motivo você " + p.did() + "? Envie em poucas palavras."
 	}
 	skip := offer(p.skipLabel(), answerSkip)
 	all := p.questions()
@@ -191,11 +193,10 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 		return w.askNext(ctx, tx, in, p)
 	}
 	if p.askingDay() {
-		switch strings.ToLower(value) {
-		case "hoje":
-			value = w.today(in).Format(typedDate)
-		case "ontem":
-			value = w.today(in).AddDate(0, 0, -1).Format(typedDate)
+		button := map[string]string{"hoje": answerToday, "ontem": answerYesterday}[strings.ToLower(value)]
+		if button != "" {
+			m, _, err := w.answerTap(ctx, tx, in, p, button)
+			return m, err
 		}
 	}
 	switch p.step {
@@ -210,7 +211,7 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 			return p.question("Essa data ainda não chegou."), nil
 		}
 		value = day.Format(storedDate)
-	case stepReason:
+	case stepCloseReason, stepReason:
 		if utf8.RuneCountInString(value) > maxReason {
 			return p.question("Esse motivo é longo demais. Envie um mais curto."), nil
 		}

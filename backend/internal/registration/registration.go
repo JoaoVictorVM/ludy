@@ -85,10 +85,10 @@ type state struct {
 	Event string `json:"event,omitempty"`
 	// Playthrough is the ID of the one the event is about, unless it begins one.
 	Playthrough int64 `json:"playthrough,omitempty"`
-	// Open is the ID of the open playthrough to close before the event, and Close
-	// the kind of event that does it.
-	Open  int64           `json:"open,omitempty"`
-	Close diary.EventKind `json:"close,omitempty"`
+	// OpenPlaythrough is the ID of the one to close before the event, and CloseWith
+	// the kind of event that does it, when there is one open.
+	OpenPlaythrough int64           `json:"open_playthrough,omitempty"`
+	CloseWith       diary.EventKind `json:"close_with,omitempty"`
 	// Answers holds the optional questions answered, by step.
 	Answers map[string]string `json:"answers,omitempty"`
 }
@@ -203,7 +203,7 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 		}
 
 	case action == stepClose && p.step == stepClose && (argument == actionFinished || argument == actionAbandoned):
-		p.state.Close = diary.EventKind(argument)
+		p.state.CloseWith = diary.EventKind(argument)
 		return w.askNext(ctx, tx, in, p)
 
 	// Named after the question, so that the buttons of an earlier one do nothing.
