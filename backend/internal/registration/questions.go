@@ -22,6 +22,9 @@ const (
 	stepFormat   = "format"
 	stepLender   = "lender"
 	stepDue      = "due"
+	stepClosed   = "closed" // when the open playthrough was closed
+	stepOccurred = "occurred"
+	stepReason   = "reason"
 )
 
 // questions holds the optional questions about each event that has any, in the
@@ -31,21 +34,41 @@ var questions = map[string][]string{
 	actionSubscription: {stepStore, stepPlatform},
 	actionBorrowed:     {stepLender, stepDue, stepPlatform, stepFormat},
 	actionWish:         {stepPlatform, stepStore},
+	actionStarted:      {stepOccurred},
+	actionReplayed:     {stepOccurred},
+	actionPaused:       {stepOccurred, stepReason},
+	actionAbandoned:    {stepOccurred, stepReason},
+	actionFinished:     {stepOccurred},
+	actionResumed:      {stepOccurred, stepReason},
 }
+
+// questions returns the optional questions about the event chosen, in order.
+func (p *progress) questions() []string {
+	all := questions[p.state.Event]
+	if p.state.Close != "" {
+		return append([]string{stepClosed}, all...)
+	}
+	return all
+}
+
+// askingDay reports whether the current question is when something happened.
+func (p *progress) askingDay() bool { return p.step == stepClosed || p.step == stepOccurred }
 
 // What the buttons of a question answer, besides a value.
 const (
 	answerSkip = "skip"
 	answerSave = "save" // skips the remaining questions too
+	// For the day something happened.
+	answerToday     = "today"
+	answerYesterday = "yesterday"
 )
-
-// skipLabel is the button that skips a question. Typing it does the same.
-const skipLabel = "Pular"
 
 const (
 	// maxAnswer bounds the answers typed, in characters, so that the summary fits
 	// in Telegram's limit.
 	maxAnswer = 100
+	// maxReason is maxAnswer for the reason of an event.
+	maxReason = 500
 	// maxPlatformButtons bounds the platforms offered. Any other can be typed.
 	maxPlatformButtons = 8
 )
@@ -58,11 +81,11 @@ const (
 
 // asking reports whether the workflow waits for the answer to an optional
 // question.
-func (p *progress) asking() bool { return slices.Contains(questions[p.state.Event], p.step) }
+func (p *progress) asking() bool { return slices.Contains(p.questions(), p.step) }
 
 // askNext asks the question after the current step, or saves after the last.
 func (w *Workflow) askNext(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) (telegram.Message, error) {
-	all := questions[p.state.Event]
+	all := p.questions()
 	next := slices.Index(all, p.step) + 1 // the first one, when not asking yet
 	if next == len(all) {
 		return w.save(ctx, tx, in, p)
@@ -71,6 +94,15 @@ func (w *Workflow) askNext(ctx context.Context, tx pgx.Tx, in diary.Interaction,
 		return telegram.Message{}, err
 	}
 	return p.question(""), nil
+}
+
+// skipLabel returns the button that skips the current question. Typing it does
+// the same.
+func (p *progress) skipLabel() string {
+	if p.askingDay() {
+		return "Não sei"
+	}
+	return "Pular"
 }
 
 // question returns the question of the current step, after a notice about the
@@ -103,9 +135,18 @@ func (p *progress) question(notice string) telegram.Message {
 		text = "Quem emprestou? Envie o nome."
 	case stepDue:
 		text = "Até quando você precisa devolver? Envie a data como dd/mm/aaaa."
+	case stepClosed, stepOccurred:
+		did := eventTexts[diary.EventKind(p.state.Event)].did
+		if p.step == stepClosed {
+			did = eventTexts[p.state.Close].did + " a jogatina que estava aberta"
+		}
+		text = "Quando você " + did + "? Escolha ou envie a data como dd/mm/aaaa."
+		rows = append(rows, append(offer("Hoje", answerToday), offer("Ontem", answerYesterday)...))
+	case stepReason:
+		text = "Por qual motivo? Envie em poucas palavras."
 	}
-	skip := offer(skipLabel, answerSkip)
-	all := questions[p.state.Event]
+	skip := offer(p.skipLabel(), answerSkip)
+	all := p.questions()
 	if p.step != all[len(all)-1] { // in the last question both would do the same
 		skip = append(skip, offer("Salvar assim", answerSave)...)
 	}
@@ -131,6 +172,10 @@ func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interactio
 		p.answer(p.state.Game.Platforms[i])
 	case p.step == stepFormat && (value == string(diary.Physical) || value == string(diary.Digital)):
 		p.answer(value)
+	case p.askingDay() && value == answerToday:
+		p.answer(w.today(in).Format(storedDate))
+	case p.askingDay() && value == answerYesterday:
+		p.answer(w.today(in).AddDate(0, 0, -1).Format(storedDate))
 	default:
 		return telegram.Message{}, false, nil
 	}
@@ -142,18 +187,33 @@ func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interactio
 // when it does not serve.
 func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
 	value := strings.Join(strings.Fields(typed), " ")
-	if strings.EqualFold(value, skipLabel) {
+	if strings.EqualFold(value, p.skipLabel()) {
 		return w.askNext(ctx, tx, in, p)
+	}
+	if p.askingDay() {
+		switch strings.ToLower(value) {
+		case "hoje":
+			value = w.today(in).Format(typedDate)
+		case "ontem":
+			value = w.today(in).AddDate(0, 0, -1).Format(typedDate)
+		}
 	}
 	switch p.step {
 	case stepFormat:
 		return p.question(""), nil
-	case stepDue:
+	case stepDue, stepClosed, stepOccurred:
 		day, err := time.Parse(typedDate, value)
 		if err != nil {
 			return p.question("Não entendi essa data."), nil
 		}
+		if p.askingDay() && day.After(w.today(in)) {
+			return p.question("Essa data ainda não chegou."), nil
+		}
 		value = day.Format(storedDate)
+	case stepReason:
+		if utf8.RuneCountInString(value) > maxReason {
+			return p.question("Esse motivo é longo demais. Envie um mais curto."), nil
+		}
 	default:
 		if utf8.RuneCountInString(value) > maxAnswer {
 			return p.question("Esse nome é longo demais. Envie um mais curto."), nil
@@ -161,6 +221,12 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 	}
 	p.answer(value)
 	return w.askNext(ctx, tx, in, p)
+}
+
+// today returns the user's current day, at midnight UTC as every date is.
+func (w *Workflow) today(in diary.Interaction) time.Time {
+	year, month, day := w.clock.Now().In(in.Location).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 // answer remembers the answer to the current question.
@@ -176,9 +242,10 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 	answers := p.state.Answers
 	var done []diary.Operation
 	var err error
-	if p.state.Event == actionWish {
+	switch p.state.Event {
+	case actionWish:
 		done, err = w.diary.WishToBuy(ctx, tx, in, p.state.Game, diary.Wish{Platform: answers[stepPlatform], Store: answers[stepStore]})
-	} else {
+	case actionOwned, actionSubscription, actionBorrowed:
 		access := diary.Access{
 			Type:     diary.AccessType(p.state.Event),
 			Platform: answers[stepPlatform],
@@ -186,17 +253,30 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 			Format:   diary.Format(answers[stepFormat]),
 			Lender:   answers[stepLender],
 		}
-		if due := answers[stepDue]; due != "" {
-			if access.DueOn, err = time.Parse(storedDate, due); err != nil {
-				return telegram.Message{}, fmt.Errorf("read due date: %w", err)
-			}
+		if access.DueOn, err = p.day(stepDue); err != nil {
+			return telegram.Message{}, err
 		}
 		done, err = w.diary.AddAccess(ctx, tx, in, p.state.Game, access)
+	default:
+		done, err = w.savePlaythroughEvent(ctx, tx, in, p)
 	}
 	if err != nil {
 		return telegram.Message{}, err
 	}
 	return telegram.Message{Text: summary(done)}, w.finish(ctx, tx, in)
+}
+
+// day returns the date answered in step, zero when it was not.
+func (p *progress) day(step string) (time.Time, error) {
+	answer := p.state.Answers[step]
+	if answer == "" {
+		return time.Time{}, nil
+	}
+	day, err := time.Parse(storedDate, answer)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read date of %s: %w", step, err)
+	}
+	return day, nil
 }
 
 func describeAccess(a diary.Access) string {

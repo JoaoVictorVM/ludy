@@ -42,9 +42,11 @@ const (
 // The steps of the workflow, each named after what it waits for. The optional
 // questions, in questions.go, are steps too.
 const (
-	stepTitle = "title"
-	stepGame  = "game"
-	stepEvent = "event"
+	stepTitle       = "title"
+	stepGame        = "game"
+	stepEvent       = "event"
+	stepPlaythrough = "playthrough"
+	stepClose       = "close" // the open playthrough
 )
 
 // The actions of the buttons.
@@ -58,6 +60,13 @@ const (
 	actionSubscription = string(diary.Subscription)
 	actionBorrowed     = string(diary.Borrowed)
 	actionWish         = "wish"
+	// Those of playthroughs are named after the kind of event.
+	actionStarted   = string(diary.Started)
+	actionReplayed  = string(diary.Replayed)
+	actionPaused    = string(diary.Paused)
+	actionAbandoned = string(diary.Abandoned)
+	actionFinished  = string(diary.Finished)
+	actionResumed   = string(diary.Resumed)
 )
 
 // staleButtons answers a tap on a button of a step or workflow that is over.
@@ -74,6 +83,12 @@ type state struct {
 	// Event is the action of the button that told what to register, when it has
 	// optional questions.
 	Event string `json:"event,omitempty"`
+	// Playthrough is the ID of the one the event is about, unless it begins one.
+	Playthrough int64 `json:"playthrough,omitempty"`
+	// Open is the ID of the open playthrough to close before the event, and Close
+	// the kind of event that does it.
+	Open  int64           `json:"open,omitempty"`
+	Close diary.EventKind `json:"close,omitempty"`
 	// Answers holds the optional questions answered, by step.
 	Answers map[string]string `json:"answers,omitempty"`
 }
@@ -177,6 +192,18 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 
 	case p.step == stepEvent && questions[action] != nil:
 		p.state.Event = action
+		if _, ok := eventTexts[diary.EventKind(action)]; ok {
+			return w.choosePlaythrough(ctx, tx, in, p)
+		}
+		return w.askNext(ctx, tx, in, p)
+
+	case action == stepPlaythrough && p.step == stepPlaythrough:
+		if m, ok, err := w.playthroughChosen(ctx, tx, in, p, argument); err != nil || ok {
+			return m, err
+		}
+
+	case action == stepClose && p.step == stepClose && (argument == actionFinished || argument == actionAbandoned):
+		p.state.Close = diary.EventKind(argument)
 		return w.askNext(ctx, tx, in, p)
 
 	// Named after the question, so that the buttons of an earlier one do nothing.
@@ -281,6 +308,9 @@ func (w *Workflow) askEvent(ctx context.Context, tx pgx.Tx, p *progress, g diary
 			[]telegram.Button{p.button("Tenho por assinatura", actionSubscription)},
 			[]telegram.Button{p.button("Peguei emprestado", actionBorrowed)},
 			[]telegram.Button{p.button("Quero comprar", actionWish), p.button("Quero jogar", actionPlayLater)},
+			[]telegram.Button{p.button("Comecei", actionStarted), p.button("Rejoguei", actionReplayed)},
+			[]telegram.Button{p.button("Pausei", actionPaused), p.button("Retomei", actionResumed)},
+			[]telegram.Button{p.button("Encerrei", actionFinished), p.button("Abandonei", actionAbandoned)},
 		),
 	}, w.advance(ctx, tx, p, stepEvent)
 }
@@ -386,14 +416,19 @@ func summary(done []diary.Operation) string {
 			text.WriteString("\n- " + op.GameTitle + ": adicionado à biblioteca")
 		case diary.PlayLaterCreated:
 			text.WriteString("\n- " + op.GameTitle + ": intenção de jogar")
+		case diary.PlayLaterResolved:
+			text.WriteString("\n- " + op.GameTitle + ": intenção de jogar resolvida")
 		case diary.AccessCreated:
 			text.WriteString("\n- " + op.GameTitle + ": " + describeAccess(op.Access))
 		case diary.WishCreated:
 			text.WriteString("\n- " + op.GameTitle + ": desejo de compra" + inParentheses(op.Wish.Platform, op.Wish.Store))
 		case diary.WishResolved:
 			text.WriteString("\n- " + op.GameTitle + ": desejo de compra resolvido" + inParentheses(op.Wish.Platform, op.Wish.Store))
-		case diary.CatalogGameCreated:
-			// Caching the catalog's data is not something the user registered.
+		case diary.PlaythroughEventCreated:
+			text.WriteString("\n- " + op.GameTitle + ": " + describeEvent(op.Event))
+		case diary.CatalogGameCreated, diary.PlaythroughCreated:
+			// Caching the catalog's data is not something the user registered, and
+			// the event tells of the playthrough.
 		}
 	}
 	return text.String()
