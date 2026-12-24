@@ -123,6 +123,13 @@ type PurchaseWish struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
+type RatingHistory struct {
+	ID            int64
+	PlaythroughID int64
+	Rating        pgtype.Numeric
+	RecordedAt    pgtype.Timestamptz
+}
+
 type User struct {
 	ID             int64
 	TelegramUserID int64

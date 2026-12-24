@@ -109,7 +109,8 @@ func (h History) Candidates(kind EventKind) []Playthrough {
 	return all
 }
 
-// ForRecord returns the playthroughs a milestone or the time played may be about:
+// ForRecord returns the playthroughs a milestone, a rating or the time played may be
+// about:
 // only the open one when there is one.
 func (h History) ForRecord() []Playthrough {
 	if open, ok := h.Open(); ok {
@@ -200,18 +201,24 @@ func (d *Diary) AddMilestone(ctx context.Context, tx pgx.Tx, in Interaction, g G
 		return nil, fmt.Errorf("%s is not a milestone", e.Kind)
 	}
 	r := d.recorder(tx, in)
-	if id == 0 {
-		var err error
-		if id, err = r.createPastPlaythrough(ctx, g); err != nil {
-			return nil, err
-		}
-	} else if _, _, err := r.findPlaythrough(ctx, g, id); err != nil {
+	id, err := r.ensurePlaythrough(ctx, g, id)
+	if err != nil {
 		return nil, err
 	}
 	if err := r.recordEvent(ctx, id, e); err != nil {
 		return nil, err
 	}
 	return r.done, nil
+}
+
+// ensurePlaythrough returns the ID of the playthrough of g that a milestone or
+// rating is about: the given one or, with no ID, the one it creates.
+func (r *recorder) ensurePlaythrough(ctx context.Context, g Game, id int64) (int64, error) {
+	if id == 0 {
+		return r.createPastPlaythrough(ctx, g)
+	}
+	_, _, err := r.findPlaythrough(ctx, g, id)
+	return id, err
 }
 
 // createPastPlaythrough creates the finished playthrough that holds what is told

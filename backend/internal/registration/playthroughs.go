@@ -27,6 +27,7 @@ var eventTexts = map[string]struct{ did, registered string }{
 	actionHundredPercent: {"fez 100%", "marco de 100%"},
 	actionSession:        {"jogou", "sessão"},
 	actionTotal:          {"chegou a esse total", "total declarado"},
+	actionRating:         {"deu a nota", "nota"},
 }
 
 var statusTexts = map[diary.Status]string{
@@ -50,7 +51,7 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 	candidates := p.candidates(history)
 	switch len(candidates) {
 	case 0:
-		if p.milestone() { // it creates a playthrough
+		if p.milestone() || p.state.Event == actionRating { // it creates a playthrough
 			return w.askNext(ctx, tx, in, p)
 		}
 		return telegram.Message{Text: refusal(p.state.Game.Title, history)}, w.finish(ctx, tx, in)
@@ -81,7 +82,10 @@ func (p *progress) candidates(history diary.History) []diary.Playthrough {
 func (p *progress) milestone() bool { return diary.EventKind(p.state.Event).Milestone() }
 
 // keepsState reports whether the event leaves the state of the playthrough as it is.
-func (p *progress) keepsState() bool {
+func (p *progress) keepsState() bool { return p.tellsTime() || p.state.Event == actionRating }
+
+// tellsTime reports whether the summary of the event ends with the time played.
+func (p *progress) tellsTime() bool {
 	return p.milestone() || p.state.Event == actionSession || p.state.Event == actionTotal
 }
 
@@ -141,6 +145,14 @@ func (w *Workflow) savePlayedTime(ctx context.Context, tx pgx.Tx, in diary.Inter
 		return w.diary.DeclareTotal(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
 	}
 	return w.diary.AddSession(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
+}
+
+func (w *Workflow) saveRating(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) ([]diary.Operation, error) {
+	rating, err := strconv.ParseFloat(p.state.Answers[stepRating], 64)
+	if err != nil {
+		return nil, fmt.Errorf("read rating: %w", err)
+	}
+	return w.diary.AddRating(ctx, tx, in, p.state.Game, p.state.Playthrough, rating)
 }
 
 // savePlaythroughEvent registers the event, after closing the open playthrough

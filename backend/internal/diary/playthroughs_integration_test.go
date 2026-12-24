@@ -63,6 +63,14 @@ func TestPlaythroughEventsThatCannotHappenAreRefused(t *testing.T) {
 			_, err := d.AddMilestone(ctx, tx, in, game, 0, diary.Event{Kind: diary.Completed})
 			return err
 		}, diary.ErrPlaythroughNotTold},
+		{"rating without telling which playthrough", func() error {
+			_, err := d.AddRating(ctx, tx, in, game, 0, 9)
+			return err
+		}, diary.ErrPlaythroughNotTold},
+		{"rating out of the step", func() error {
+			_, err := d.AddRating(ctx, tx, in, game, 0, 7.3)
+			return err
+		}, diary.ErrInvalidRating},
 		{"begin one that exists", func() error { return change(1, diary.Started) }, diary.ErrInvalidTransition},
 	} {
 		if err := step.do(); !errors.Is(err, step.want) {
