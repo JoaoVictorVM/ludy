@@ -52,6 +52,14 @@ type LibraryEntry struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Note struct {
+	ID             int64
+	LibraryEntryID int64
+	PlaythroughID  pgtype.Int8
+	Text           string
+	RecordedAt     pgtype.Timestamptz
+}
+
 type Operation struct {
 	ID        int64
 	UserID    int64

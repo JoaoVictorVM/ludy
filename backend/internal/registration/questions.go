@@ -20,6 +20,7 @@ import (
 const (
 	stepDuration = "duration"
 	stepRating   = "rating"
+	stepNote     = "note"
 	stepPlatform = "platform"
 	stepStore    = "store"
 	stepFormat   = "format"
@@ -33,7 +34,7 @@ const (
 )
 
 // required holds the questions that cannot be skipped. None has buttons.
-var required = []string{stepDuration, stepRating}
+var required = []string{stepDuration, stepRating, stepNote}
 
 // questions holds the questions about each event that has any, in the
 // order they are asked.
@@ -54,6 +55,7 @@ var questions = map[string][]string{
 	actionSession:        {stepDuration, stepOccurred},
 	actionTotal:          {stepDuration, stepOccurred},
 	actionRating:         {stepRating},
+	actionNote:           {stepNote},
 }
 
 // questions returns the questions about the event chosen, in order.
@@ -140,6 +142,8 @@ func (p *progress) question(notice string) telegram.Message {
 		text += " Envie como 2h30, 45min ou 1,5 (em horas)."
 	case stepRating:
 		text = "Qual nota você dá, de 0 a 10? Envie como 8 ou 7,5."
+	case stepNote:
+		text = "O que você quer anotar? Envie o texto."
 	case stepPlatform:
 		text = "Em qual plataforma? Envie o nome."
 		platforms := p.state.Game.Platforms
@@ -237,6 +241,8 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 			return p.question("Essa nota não serve: ela vai de 0 a 10, em passos de 0,5."), nil
 		}
 		value = strconv.FormatFloat(rating, 'f', -1, 64)
+	case stepNote:
+		value = strings.TrimSpace(typed) // keeps the line breaks
 	case stepFormat:
 		return p.question(""), nil
 	case stepDue, stepClosed, stepOccurred:
@@ -296,6 +302,8 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 		done, err = w.savePlayedTime(ctx, tx, in, p)
 	case actionRating:
 		done, err = w.saveRating(ctx, tx, in, p)
+	case actionNote:
+		done, err = w.diary.AddNote(ctx, tx, in, p.state.Game, diary.Note{PlaythroughID: p.state.Playthrough, Text: answers[stepNote]})
 	default:
 		done, err = w.savePlaythroughEvent(ctx, tx, in, p)
 	}

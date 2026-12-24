@@ -75,6 +75,7 @@ const (
 	actionSession = "session"
 	actionTotal   = "total"
 	actionRating  = "rating"
+	actionNote    = "note"
 )
 
 // staleButtons answers a tap on a button of a step or workflow that is over.
@@ -323,7 +324,7 @@ func (w *Workflow) askEvent(ctx context.Context, tx pgx.Tx, p *progress, g diary
 			[]telegram.Button{
 				p.button("Concluí", actionCompleted), p.button("Platinei", actionPlatinum), p.button("Fiz 100%", actionHundredPercent),
 			},
-			[]telegram.Button{p.button("Dar nota", actionRating)},
+			[]telegram.Button{p.button("Dar nota", actionRating), p.button("Anotar", actionNote)},
 		),
 	}, w.advance(ctx, tx, p, stepEvent)
 }
@@ -445,6 +446,12 @@ func summary(done []diary.Operation) string {
 			text.WriteString("\n- " + op.GameTitle + ": " + describeTime(actionTotal, op.Time))
 		case diary.RatingCreated:
 			text.WriteString("\n- " + op.GameTitle + ": " + describeRating(op.Rating))
+		case diary.NoteCreated:
+			about := "o jogo"
+			if op.Note.PlaythroughID != 0 {
+				about = "a jogatina"
+			}
+			text.WriteString("\n- " + op.GameTitle + ": anotação sobre " + about)
 		case diary.PlaythroughCreated:
 			if op.Status == diary.StatusFinished { // else the event that began it tells
 				text.WriteString("\n- " + op.GameTitle + ": jogatina encerrada criada, com datas desconhecidas")
