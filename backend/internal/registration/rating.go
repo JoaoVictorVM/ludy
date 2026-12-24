@@ -30,5 +30,5 @@ func describeRating(r diary.Rating) string {
 	if r.Previous != nil {
 		previous = "antes: " + showRating(*r.Previous)
 	}
-	return "nota " + showRating(r.Value) + inParentheses(previous)
+	return eventTexts[actionRating].registered + " " + showRating(r.Value) + inParentheses(previous)
 }

@@ -74,8 +74,9 @@ const (
 	// The time played.
 	actionSession = "session"
 	actionTotal   = "total"
-	actionRating  = "rating"
-	actionNote    = "note"
+	// What the user thinks.
+	actionRating = "rating"
+	actionNote   = "note"
 )
 
 // staleButtons answers a tap on a button of a step or workflow that is over.
@@ -447,11 +448,7 @@ func summary(done []diary.Operation) string {
 		case diary.RatingCreated:
 			text.WriteString("\n- " + op.GameTitle + ": " + describeRating(op.Rating))
 		case diary.NoteCreated:
-			about := "o jogo"
-			if op.Note.PlaythroughID != 0 {
-				about = "a jogatina"
-			}
-			text.WriteString("\n- " + op.GameTitle + ": anotação sobre " + about)
+			text.WriteString("\n- " + op.GameTitle + ": " + describeNote(op.Note))
 		case diary.PlaythroughCreated:
 			if op.Status == diary.StatusFinished { // else the event that began it tells
 				text.WriteString("\n- " + op.GameTitle + ": jogatina encerrada criada, com datas desconhecidas")

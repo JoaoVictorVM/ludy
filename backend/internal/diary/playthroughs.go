@@ -109,9 +109,8 @@ func (h History) Candidates(kind EventKind) []Playthrough {
 	return all
 }
 
-// ForRecord returns the playthroughs a milestone, a rating or the time played may be
-// about:
-// only the open one when there is one.
+// ForRecord returns the playthroughs a milestone, a rating or the time played may
+// be about: only the open one when there is one.
 func (h History) ForRecord() []Playthrough {
 	if open, ok := h.Open(); ok {
 		return []Playthrough{open}

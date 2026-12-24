@@ -42,7 +42,8 @@ var statusTexts = map[diary.Status]string{
 const answerOnlyGame = "none"
 
 // choosePlaythrough finds the playthrough the event is about, asking when it
-// may be one of several. It ends the workflow when there is none.
+// may be one of several or, for a note, none. It ends the workflow when there is
+// none and the event needs one.
 func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) (telegram.Message, error) {
 	history, err := w.diary.Playthroughs(ctx, tx, in, p.state.Game)
 	if err != nil {
@@ -222,6 +223,15 @@ func refusal(title string, history diary.History) string {
 // describeTime describes t, told with action.
 func describeTime(action string, t diary.PlayedTime) string {
 	return eventTexts[action].registered + " de " + showDuration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
+}
+
+// describeNote tells what n is about. Its text may be too long to repeat.
+func describeNote(n diary.Note) string {
+	about := "o jogo"
+	if n.PlaythroughID != 0 {
+		about = "a jogatina"
+	}
+	return eventTexts[actionNote].registered + " sobre " + about
 }
 
 // describePlaytime ends a summary with how long the playthrough was played, when

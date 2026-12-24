@@ -15,8 +15,8 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
-// The steps that ask about the event. Those in
-// required need an answer.
+// The steps that ask about the event. Those in required need
+// an answer.
 const (
 	stepDuration = "duration"
 	stepRating   = "rating"
@@ -85,7 +85,7 @@ const (
 
 const (
 	// maxAnswer bounds the answers typed, in characters, so that the summary fits
-	// in Telegram's limit.
+	// in Telegram's limit. The summary leaves out the text of a note.
 	maxAnswer = 100
 	// maxReason is maxAnswer for the reason of an event.
 	maxReason = 500
