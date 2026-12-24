@@ -52,6 +52,14 @@ type LibraryEntry struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Note struct {
+	ID             int64
+	LibraryEntryID int64
+	PlaythroughID  pgtype.Int8
+	Text           string
+	RecordedAt     pgtype.Timestamptz
+}
+
 type Operation struct {
 	ID        int64
 	UserID    int64
@@ -121,6 +129,13 @@ type PurchaseWish struct {
 	Platform       pgtype.Text
 	Store          pgtype.Text
 	CreatedAt      pgtype.Timestamptz
+}
+
+type RatingHistory struct {
+	ID            int64
+	PlaythroughID int64
+	Rating        pgtype.Numeric
+	RecordedAt    pgtype.Timestamptz
 }
 
 type User struct {

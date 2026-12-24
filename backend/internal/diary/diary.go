@@ -61,6 +61,8 @@ const (
 	PlaythroughEventCreated Kind = "playthrough_event_created" // playthrough_events
 	PlaySessionCreated      Kind = "play_session_created"      // play_sessions
 	PlaytimeTotalCreated    Kind = "playtime_total_created"    // playtime_totals
+	RatingCreated           Kind = "rating_created"            // rating_history
+	NoteCreated             Kind = "note_created"              // notes
 )
 
 // AccessType is how the user has access to a game.
@@ -116,6 +118,10 @@ type Operation struct {
 	Event Event
 	// Time is the one told, in PlaySessionCreated and PlaytimeTotalCreated.
 	Time PlayedTime
+	// Rating is the one given, in RatingCreated.
+	Rating Rating
+	// Note is the one created, in NoteCreated.
+	Note Note
 }
 
 // operationData is what an operation stores besides its kind and target.

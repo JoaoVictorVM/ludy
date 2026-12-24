@@ -15,9 +15,12 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 )
 
-// The steps that ask about the event. Only stepDuration needs an answer.
+// The steps that ask about the event. Those in required need
+// an answer.
 const (
 	stepDuration = "duration"
+	stepRating   = "rating"
+	stepNote     = "note"
 	stepPlatform = "platform"
 	stepStore    = "store"
 	stepFormat   = "format"
@@ -29,6 +32,9 @@ const (
 	stepClosed      = "closed"
 	stepCloseReason = "close_reason"
 )
+
+// required holds the questions that cannot be skipped. None has buttons.
+var required = []string{stepDuration, stepRating, stepNote}
 
 // questions holds the questions about each event that has any, in the
 // order they are asked.
@@ -48,6 +54,8 @@ var questions = map[string][]string{
 	actionHundredPercent: {stepOccurred},
 	actionSession:        {stepDuration, stepOccurred},
 	actionTotal:          {stepDuration, stepOccurred},
+	actionRating:         {stepRating},
+	actionNote:           {stepNote},
 }
 
 // questions returns the questions about the event chosen, in order.
@@ -77,7 +85,7 @@ const (
 
 const (
 	// maxAnswer bounds the answers typed, in characters, so that the summary fits
-	// in Telegram's limit.
+	// in Telegram's limit. The summary leaves out the text of a note.
 	maxAnswer = 100
 	// maxReason is maxAnswer for the reason of an event.
 	maxReason = 500
@@ -132,6 +140,10 @@ func (p *progress) question(notice string) telegram.Message {
 			text = "Quantas horas você tem no total?"
 		}
 		text += " Envie como 2h30, 45min ou 1,5 (em horas)."
+	case stepRating:
+		text = "Qual nota você dá, de 0 a 10? Envie como 8 ou 7,5."
+	case stepNote:
+		text = "O que você quer anotar? Envie o texto."
 	case stepPlatform:
 		text = "Em qual plataforma? Envie o nome."
 		platforms := p.state.Game.Platforms
@@ -159,7 +171,7 @@ func (p *progress) question(notice string) telegram.Message {
 	case stepCloseReason, stepReason:
 		text = "Por qual motivo você " + p.did() + "? Envie em poucas palavras."
 	}
-	if p.step != stepDuration {
+	if !slices.Contains(required, p.step) {
 		skip := offer(p.skipLabel(), answerSkip)
 		all := p.questions()
 		if p.step != all[len(all)-1] { // in the last question both would do the same
@@ -177,7 +189,7 @@ func (p *progress) question(notice string) telegram.Message {
 // false when there is no such answer.
 func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, value string) (telegram.Message, bool, error) {
 	switch {
-	case p.step == stepDuration:
+	case slices.Contains(required, p.step):
 		return telegram.Message{}, false, nil // it has no buttons
 	case value == answerSkip:
 	case value == answerSave:
@@ -206,7 +218,7 @@ func (w *Workflow) answerTap(ctx context.Context, tx pgx.Tx, in diary.Interactio
 // when it does not serve.
 func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
 	value := strings.Join(strings.Fields(typed), " ")
-	if p.step != stepDuration && strings.EqualFold(value, p.skipLabel()) {
+	if !slices.Contains(required, p.step) && strings.EqualFold(value, p.skipLabel()) {
 		return w.askNext(ctx, tx, in, p)
 	}
 	if p.askingDay() {
@@ -223,6 +235,14 @@ func (w *Workflow) answerText(ctx context.Context, tx pgx.Tx, in diary.Interacti
 			return p.question("Não entendi esse tempo."), nil
 		}
 		value = d.String()
+	case stepRating:
+		rating, ok := parseRating(value)
+		if !ok {
+			return p.question("Essa nota não serve: ela vai de 0 a 10, em passos de 0,5."), nil
+		}
+		value = strconv.FormatFloat(rating, 'f', -1, 64)
+	case stepNote:
+		value = strings.TrimSpace(typed) // keeps the line breaks
 	case stepFormat:
 		return p.question(""), nil
 	case stepDue, stepClosed, stepOccurred:
@@ -280,6 +300,10 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 		done, err = w.diary.AddAccess(ctx, tx, in, p.state.Game, access)
 	case actionSession, actionTotal:
 		done, err = w.savePlayedTime(ctx, tx, in, p)
+	case actionRating:
+		done, err = w.saveRating(ctx, tx, in, p)
+	case actionNote:
+		done, err = w.diary.AddNote(ctx, tx, in, p.state.Game, diary.Note{PlaythroughID: p.state.Playthrough, Text: answers[stepNote]})
 	default:
 		done, err = w.savePlaythroughEvent(ctx, tx, in, p)
 	}
@@ -287,7 +311,7 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 		return telegram.Message{}, err
 	}
 	text := summary(done)
-	if p.keepsState() && p.state.Playthrough != 0 {
+	if p.tellsTime() && p.state.Playthrough != 0 {
 		played, err := w.diary.Playtime(ctx, tx, in, p.state.Playthrough)
 		if err != nil {
 			return telegram.Message{}, err

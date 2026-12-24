@@ -27,6 +27,8 @@ var eventTexts = map[string]struct{ did, registered string }{
 	actionHundredPercent: {"fez 100%", "marco de 100%"},
 	actionSession:        {"jogou", "sessão"},
 	actionTotal:          {"chegou a esse total", "total declarado"},
+	actionRating:         {"deu a nota", "nota"},
+	actionNote:           {"anotou", "anotação"},
 }
 
 var statusTexts = map[diary.Status]string{
@@ -36,8 +38,12 @@ var statusTexts = map[diary.Status]string{
 	diary.StatusFinished:  "encerrada",
 }
 
+// answerOnlyGame answers that a note is about no playthrough.
+const answerOnlyGame = "none"
+
 // choosePlaythrough finds the playthrough the event is about, asking when it
-// may be one of several. It ends the workflow when there is none.
+// may be one of several or, for a note, none. It ends the workflow when there is
+// none and the event needs one.
 func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) (telegram.Message, error) {
 	history, err := w.diary.Playthroughs(ctx, tx, in, p.state.Game)
 	if err != nil {
@@ -48,13 +54,15 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 	}
 
 	candidates := p.candidates(history)
-	switch len(candidates) {
-	case 0:
-		if p.milestone() { // it creates a playthrough
+	note := p.state.Event == actionNote
+	switch {
+	case len(candidates) == 0:
+		// A note is then about the game. The others create a playthrough.
+		if note || p.milestone() || p.state.Event == actionRating {
 			return w.askNext(ctx, tx, in, p)
 		}
 		return telegram.Message{Text: refusal(p.state.Game.Title, history)}, w.finish(ctx, tx, in)
-	case 1:
+	case len(candidates) == 1 && !note:
 		p.state.Playthrough = candidates[0].ID
 		return w.askToCloseOpen(ctx, tx, in, p, history)
 	}
@@ -67,11 +75,17 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 		fmt.Fprintf(&text, "%s, começada %s\n", label, onDay(c.StartedOn))
 		rows = append(rows, []telegram.Button{p.button(label, fmt.Sprintf("%s:%d", stepPlaythrough, c.ID))})
 	}
+	if note {
+		rows = append(rows, []telegram.Button{p.button("Só o jogo", stepPlaythrough+":"+answerOnlyGame)})
+	}
 	return telegram.Message{Text: text.String(), Buttons: p.buttons(rows...)}, w.advance(ctx, tx, p, stepPlaythrough)
 }
 
 // candidates returns the playthroughs the event may be about.
 func (p *progress) candidates(history diary.History) []diary.Playthrough {
+	if p.state.Event == actionNote {
+		return history
+	}
 	if p.keepsState() {
 		return history.ForRecord()
 	}
@@ -82,12 +96,21 @@ func (p *progress) milestone() bool { return diary.EventKind(p.state.Event).Mile
 
 // keepsState reports whether the event leaves the state of the playthrough as it is.
 func (p *progress) keepsState() bool {
+	return p.tellsTime() || p.state.Event == actionRating || p.state.Event == actionNote
+}
+
+// tellsTime reports whether the summary of the event ends with the time played.
+func (p *progress) tellsTime() bool {
 	return p.milestone() || p.state.Event == actionSession || p.state.Event == actionTotal
 }
 
 // playthroughChosen takes the answer to which playthrough the event is about. It
 // reports false when there is no such answer.
 func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, id string) (telegram.Message, bool, error) {
+	if p.state.Event == actionNote && id == answerOnlyGame {
+		m, err := w.askNext(ctx, tx, in, p)
+		return m, true, err
+	}
 	history, err := w.diary.Playthroughs(ctx, tx, in, p.state.Game)
 	if err != nil {
 		return telegram.Message{}, false, err
@@ -103,10 +126,11 @@ func (w *Workflow) playthroughChosen(ctx context.Context, tx pgx.Tx, in diary.In
 }
 
 // askToCloseOpen asks how to close the open playthrough when the event is not about
-// it, since a game has only one open. Otherwise it goes on to the questions.
+// it and changes another, since a game has only one open. Otherwise it goes on to
+// the questions.
 func (w *Workflow) askToCloseOpen(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, history diary.History) (telegram.Message, error) {
 	open, ok := history.Open()
-	if !ok || open.ID == p.state.Playthrough {
+	if !ok || p.keepsState() || open.ID == p.state.Playthrough {
 		return w.askNext(ctx, tx, in, p)
 	}
 	p.state.OpenPlaythrough = open.ID
@@ -141,6 +165,14 @@ func (w *Workflow) savePlayedTime(ctx context.Context, tx pgx.Tx, in diary.Inter
 		return w.diary.DeclareTotal(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
 	}
 	return w.diary.AddSession(ctx, tx, in, p.state.Game, p.state.Playthrough, played)
+}
+
+func (w *Workflow) saveRating(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress) ([]diary.Operation, error) {
+	rating, err := strconv.ParseFloat(p.state.Answers[stepRating], 64)
+	if err != nil {
+		return nil, fmt.Errorf("read rating: %w", err)
+	}
+	return w.diary.AddRating(ctx, tx, in, p.state.Game, p.state.Playthrough, rating)
 }
 
 // savePlaythroughEvent registers the event, after closing the open playthrough
@@ -191,6 +223,15 @@ func refusal(title string, history diary.History) string {
 // describeTime describes t, told with action.
 func describeTime(action string, t diary.PlayedTime) string {
 	return eventTexts[action].registered + " de " + showDuration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
+}
+
+// describeNote tells what n is about. Its text may be too long to repeat.
+func describeNote(n diary.Note) string {
+	about := "o jogo"
+	if n.PlaythroughID != 0 {
+		about = "a jogatina"
+	}
+	return eventTexts[actionNote].registered + " sobre " + about
 }
 
 // describePlaytime ends a summary with how long the playthrough was played, when
