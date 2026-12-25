@@ -52,22 +52,25 @@ func (q *Queries) ExpirePendingAction(ctx context.Context, id int64) error {
 }
 
 const getExpiredPendingActionMessage = `-- name: GetExpiredPendingActionMessage :one
-SELECT u.telegram_user_id AS chat_id, a.message_id::bigint AS message_id
+SELECT u.telegram_user_id AS chat_id, a.message_id,
+       EXISTS (SELECT FROM outbox_messages o WHERE o.update_id = a.update_id) AS waiting
 FROM pending_actions a JOIN users u ON u.id = a.user_id
-WHERE a.id = $1 AND a.status = 'expired' AND a.message_id IS NOT NULL
+WHERE a.id = $1 AND a.status = 'expired'
 `
 
 type GetExpiredPendingActionMessageRow struct {
 	ChatID    int64
-	MessageID int64
+	MessageID pgtype.Int8
+	Waiting   bool
 }
 
-// Returns no row when the action did not expire or its message was never sent.
-// The chat is the private one, whose ID is the user's.
+// Returns no row when the action did not expire. The message is null when it was
+// not sent, and waiting tells whether it still will be. The chat is the private
+// one, whose ID is the user's.
 func (q *Queries) GetExpiredPendingActionMessage(ctx context.Context, id int64) (GetExpiredPendingActionMessageRow, error) {
 	row := q.db.QueryRow(ctx, getExpiredPendingActionMessage, id)
 	var i GetExpiredPendingActionMessageRow
-	err := row.Scan(&i.ChatID, &i.MessageID)
+	err := row.Scan(&i.ChatID, &i.MessageID, &i.Waiting)
 	return i, err
 }
 

@@ -18,8 +18,10 @@ UPDATE pending_actions SET message_id = @message_id WHERE update_id = @update_id
 UPDATE pending_actions SET status = 'expired' WHERE id = @id AND status = 'pending';
 
 -- name: GetExpiredPendingActionMessage :one
--- Returns no row when the action did not expire or its message was never sent.
--- The chat is the private one, whose ID is the user's.
-SELECT u.telegram_user_id AS chat_id, a.message_id::bigint AS message_id
+-- Returns no row when the action did not expire. The message is null when it was
+-- not sent, and waiting tells whether it still will be. The chat is the private
+-- one, whose ID is the user's.
+SELECT u.telegram_user_id AS chat_id, a.message_id,
+       EXISTS (SELECT FROM outbox_messages o WHERE o.update_id = a.update_id) AS waiting
 FROM pending_actions a JOIN users u ON u.id = a.user_id
-WHERE a.id = @id AND a.status = 'expired' AND a.message_id IS NOT NULL;
+WHERE a.id = @id AND a.status = 'expired';

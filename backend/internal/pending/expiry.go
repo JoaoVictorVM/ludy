@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +30,9 @@ func (ExpiryArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: outbox.Queue, MaxAttempts: outbox.MaxAttempts}
 }
 
+// snooze is how long to wait for a message whose delivery is being tried again.
+const snooze = 10 * time.Minute
+
 // Editor edits messages in Telegram.
 type Editor interface {
 	RemoveButtons(ctx context.Context, chatID, messageID int64) error
@@ -49,7 +53,8 @@ func NewExpiryWorker(pool *pgxpool.Pool, editor Editor, log *slog.Logger) *Expir
 }
 
 // Work marks the action as expired, if it is still pending, and removes the
-// buttons of its message. When only the latter fails, the next attempt does it.
+// buttons of its message, once it is sent. When only the latter fails, the next
+// attempt does it.
 func (w *ExpiryWorker) Work(ctx context.Context, job *river.Job[ExpiryArgs]) error {
 	q := db.New(w.pool)
 	id := job.Args.ActionID
@@ -63,7 +68,13 @@ func (w *ExpiryWorker) Work(ctx context.Context, job *river.Job[ExpiryArgs]) err
 	if err != nil {
 		return fmt.Errorf("find message of pending action %d: %w", id, err)
 	}
-	err = w.editor.RemoveButtons(ctx, message.ChatID, message.MessageID)
+	if message.Waiting {
+		return river.JobSnooze(snooze)
+	}
+	if !message.MessageID.Valid {
+		return nil
+	}
+	err = w.editor.RemoveButtons(ctx, message.ChatID, message.MessageID.Int64)
 	if errors.Is(err, telegram.ErrRejected) { // such as a message the user deleted
 		w.log.Warn("telegram refused to remove the buttons of an expired action", "pending_action_id", id, "error", err)
 		return nil

@@ -46,8 +46,8 @@ const (
 	statusReplaced = "replaced"
 )
 
-// over answers a tap on the buttons of an action that is no longer pending.
-var over = map[string]string{
+// finishedReplies answer a tap on the buttons of an action that is no longer pending.
+var finishedReplies = map[string]string{
 	statusConsumed: "Essa exclusão já foi feita. Nada mais mudou.",
 	statusCanceled: "Essa exclusão já tinha sido cancelada. Nada mudou.",
 	statusExpired:  "O prazo para aprovar essa exclusão expirou. Nada foi excluído.",
@@ -102,12 +102,16 @@ func stale() telegram.Message {
 	return telegram.Message{Text: "Esses botões não valem mais. Envie /jogos para começar de novo."}
 }
 
+func noRecord() telegram.Message {
+	return telegram.Message{Text: "Esse registro não existe mais. Nada foi excluído agora."}
+}
+
 // prepareDeletion stores the deletion of target as a pending action and asks to
 // approve it, after intro.
 func (a *Actions) prepareDeletion(ctx context.Context, tx pgx.Tx, in diary.Interaction, target diary.Target, intro string) (telegram.Message, error) {
 	plan, err := a.diary.PlanDeletion(ctx, tx, in, target)
 	if errors.Is(err, diary.ErrNoRecord) {
-		return telegram.Message{Text: "Esse registro não existe mais. Nada foi excluído agora."}, nil
+		return noRecord(), nil
 	}
 	if err != nil {
 		return telegram.Message{}, err
@@ -157,10 +161,10 @@ func (a *Actions) decide(ctx context.Context, tx pgx.Tx, in diary.Interaction, i
 		return telegram.Message{}, fmt.Errorf("load pending action: %w", err)
 	}
 	if action.Status != statusPending {
-		return telegram.Message{Text: over[action.Status]}, nil
+		return telegram.Message{Text: finishedReplies[action.Status]}, nil
 	}
 	if !a.clock.Now().Before(action.ExpiresAt.Time) { // its job has not run yet
-		return telegram.Message{Text: over[statusExpired]}, nil
+		return telegram.Message{Text: finishedReplies[statusExpired]}, nil
 	}
 	finish := func(status string) error {
 		if err := q.SetPendingActionStatus(ctx, db.SetPendingActionStatusParams{ID: id, Status: status}); err != nil {
@@ -177,14 +181,17 @@ func (a *Actions) decide(ctx context.Context, tx pgx.Tx, in diary.Interaction, i
 		return telegram.Message{}, fmt.Errorf("read target: %w", err)
 	}
 	plan, err := a.diary.PlanDeletion(ctx, tx, in, target)
-	if err != nil && !errors.Is(err, diary.ErrNoRecord) {
+	if errors.Is(err, diary.ErrNoRecord) {
+		return noRecord(), finish(statusReplaced)
+	}
+	if err != nil {
 		return telegram.Message{}, err
 	}
-	fingerprint, fingerprintErr := plan.Fingerprint()
-	if fingerprintErr != nil {
-		return telegram.Message{}, fingerprintErr
+	fingerprint, err := plan.Fingerprint()
+	if err != nil {
+		return telegram.Message{}, err
 	}
-	if err != nil || fingerprint != action.Fingerprint {
+	if fingerprint != action.Fingerprint {
 		if err := finish(statusReplaced); err != nil {
 			return telegram.Message{}, err
 		}

@@ -224,6 +224,27 @@ func TestFailedEditOfAnExpiredActionIsTriedAgain(t *testing.T) {
 	}
 }
 
+func TestActionSentAfterItsDeadlineLosesItsButtons(t *testing.T) {
+	bot := apptest.Start(t, func(c *app.Config) { c.PendingActionTTL = time.Millisecond })
+	id := updateIDs()
+	register(t, bot, 1000, "Hades")
+	records := tap(t, bot, id(), openGame(t, bot, id, "Toda a biblioteca", "1. Hades"), "Excluir registro")
+	bot.Telegram.FailSends(fmt.Errorf("telegram is down"))
+	bot.Tap(t, id(), apptest.AuthorizedID, records, "1. entrada da biblioteca")
+
+	bot.Clock.Advance(time.Millisecond)
+	bot.RunDueJobs(t)
+	wantRows(t, bot, pendingActions, "expired")
+	bot.Clock.Advance(time.Hour)
+	bot.RunDueJobs(t)
+
+	preview := last(bot)
+	wantText(t, preview, "Excluir entrada da biblioteca")
+	if edited := bot.Telegram.Edited(); len(edited) != 1 || edited[0].ID != preview.ID || edited[0].Buttons != nil {
+		t.Errorf("edited %+v, want message %d without buttons", edited, preview.ID)
+	}
+}
+
 func TestChangedTargetNeedsANewApproval(t *testing.T) {
 	bot := apptest.Start(t)
 	id := updateIDs()
@@ -385,8 +406,8 @@ func total(t *testing.T, bot *apptest.Bot) int {
 	return n
 }
 
-// chooseToDelete chooses a record of a game, found in whichever filter has it, and
-// returns the message asking for approval.
+// chooseToDelete chooses a record of a game and returns the message asking for
+// approval.
 func chooseToDelete(t *testing.T, bot *apptest.Bot, id func() int64, game, record string) telegramtest.Message {
 	t.Helper()
 	choose := func(m telegramtest.Message, name string) (telegramtest.Message, bool) {
@@ -402,20 +423,15 @@ func chooseToDelete(t *testing.T, bot *apptest.Bot, id func() int64, game, recor
 			m = tap(t, bot, id(), m, "Próxima")
 		}
 	}
-	menu := say(t, bot, id(), "/jogos")
-	for _, filter := range []string{"Coleção", "Intenções de jogar"} {
-		details, ok := choose(tap(t, bot, id(), menu, filter), game)
-		if !ok {
-			continue
-		}
-		preview, ok := choose(tap(t, bot, id(), details, "Excluir registro"), record)
-		if !ok {
-			t.Fatalf("%q is not among the records to delete", record)
-		}
-		return preview
+	details, ok := choose(tap(t, bot, id(), say(t, bot, id(), "/jogos"), "Toda a biblioteca"), game)
+	if !ok {
+		t.Fatalf("%q was not found", game)
 	}
-	t.Fatalf("%q was not found", game)
-	return telegramtest.Message{}
+	preview, ok := choose(tap(t, bot, id(), details, "Excluir registro"), record)
+	if !ok {
+		t.Fatalf("%q is not among the records to delete", record)
+	}
+	return preview
 }
 
 // staleTap is a tap on a button the message showed when it was sent.
