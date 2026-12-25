@@ -17,6 +17,8 @@ type Filter string
 // The filters. The value of Playing, OnPause and GivenUp is a state: they choose
 // the games with at least one playthrough in it.
 const (
+	// Everything is every game with any record.
+	Everything Filter = "all"
 	// InCollection is owning the game.
 	InCollection Filter = "collection"
 	Wished       Filter = "wishes"

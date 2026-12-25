@@ -143,6 +143,7 @@ const listLibraryGames = `-- name: ListLibraryGames :many
 SELECT g.id, g.source, g.igdb_id, g.title, g.description, g.cover_url, g.release_year, g.genres, g.themes, g.platforms, g.metadata_updated_at, g.created_at FROM games g
 JOIN library_entries l ON l.game_id = g.id
 WHERE l.user_id = $1 AND CASE $2::text
+    WHEN 'all' THEN true
     WHEN 'collection' THEN EXISTS (
         SELECT FROM game_accesses a WHERE a.library_entry_id = l.id AND a.type = 'owned' AND a.status = 'active')
     WHEN 'not_started' THEN EXISTS (

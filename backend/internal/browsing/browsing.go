@@ -56,6 +56,7 @@ var filters = []struct {
 	{diary.OnPause, "Pausados"},
 	{diary.GivenUp, "Abandonados"},
 	{diary.CompletedThisYear, "Concluídos neste ano"},
+	{diary.Everything, "Toda a biblioteca"},
 }
 
 // filterLabel returns the label of f, or "" when it is not in the menu.

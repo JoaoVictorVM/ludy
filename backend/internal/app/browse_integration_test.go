@@ -54,6 +54,7 @@ func TestEachFilterListsExactlyItsGames(t *testing.T) {
 		"Abandonados":           {"Outro"},
 		"Concluídos neste ano":  {"Celeste"},
 		"Possuídos sem começar": {"Hades (2020)"},
+		"Toda a biblioteca":     {"Celeste", "Doom", "Hades (2020)", "Manual", "Outro"},
 	} {
 		wantGames(t, tap(t, bot, id(), menu, filter), want...)
 	}
