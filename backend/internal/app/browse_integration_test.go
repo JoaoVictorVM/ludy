@@ -177,7 +177,7 @@ Anotações:
 	if details.Text != want {
 		t.Errorf("details:\n%s\n\nwant:\n%s", details.Text, want)
 	}
-	wantLabels := []string{"Encerrar acesso próprio (PC, Steam, digital)", "Encerrar acesso por empréstimo (de Ana)", "Voltar à lista"}
+	wantLabels := []string{"Encerrar acesso próprio (PC, Steam, digital)", "Encerrar acesso por empréstimo (de Ana)", "Excluir registro", "Voltar à lista"}
 	if !slices.Equal(labels(details), wantLabels) {
 		t.Errorf("buttons %q, want %q", labels(details), wantLabels)
 	}
@@ -250,7 +250,7 @@ func TestEndingTheOnlyOwnedAccessTakesTheGameOutOfTheCollection(t *testing.T) {
 	wantRows(t, bot, storedPlaythroughs, "Hades|playing")
 	details = tap(t, bot, id(), done, "Ver detalhes")
 	wantText(t, details, "- acesso próprio, encerrado em 14/12/2026")
-	if want := []string{"Voltar à lista"}; !slices.Equal(labels(details), want) {
+	if want := []string{"Excluir registro", "Voltar à lista"}; !slices.Equal(labels(details), want) {
 		t.Errorf("buttons %q, want %q", labels(details), want)
 	}
 	if n := count(t, bot, "operations WHERE kind = 'access_ended'"); n != 1 {
