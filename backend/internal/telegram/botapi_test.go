@@ -195,7 +195,15 @@ func TestSendingAMessageWithButtonsReturnsItsID(t *testing.T) {
 	if _, err := b.Send(context.Background(), 1001, Message{Text: "oi"}); err != nil {
 		t.Fatalf("send without buttons: %v", err)
 	}
-	wantParams(t, api, "sendMessage", map[string]string{"text": "oi", "reply_markup": ""})
+	wantParams(t, api, "sendMessage", map[string]string{"text": "oi", "reply_markup": "", "link_preview_options": ""})
+
+	if _, err := b.Send(context.Background(), 1001, Message{Text: "Hades", ImageURL: "https://example.com/hades.jpg"}); err != nil {
+		t.Fatalf("send with an image: %v", err)
+	}
+	wantParams(t, api, "sendMessage", map[string]string{
+		"text":                 "Hades",
+		"link_preview_options": `{"url":"https://example.com/hades.jpg","prefer_large_media":true,"show_above_text":true}`,
+	})
 }
 
 func TestEditingAMessage(t *testing.T) {

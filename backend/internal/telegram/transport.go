@@ -39,6 +39,9 @@ type Tap struct {
 // Message is a text message from the bot.
 type Message struct {
 	Text string
+	// ImageURL is the address of an image shown above the text; may be empty.
+	// The message is sent even if Telegram cannot get the image.
+	ImageURL string
 	// Buttons are the rows of buttons shown below the text; may be empty.
 	Buttons [][]Button
 }

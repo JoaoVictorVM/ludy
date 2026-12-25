@@ -67,6 +67,7 @@ func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Me
 	err := db.New(tx).AddOutboxMessage(ctx, db.AddOutboxMessageParams{
 		ChatID:    chatID,
 		Text:      m.Text,
+		ImageUrl:  pgtype.Text{String: m.ImageURL, Valid: m.ImageURL != ""},
 		Buttons:   buttons,
 		CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
 	})
@@ -114,7 +115,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		if err != nil {
 			return fmt.Errorf("read outbox: %w", err)
 		}
-		m := telegram.Message{Text: msg.Text}
+		m := telegram.Message{Text: msg.Text, ImageURL: msg.ImageUrl.String}
 		if msg.Buttons != nil {
 			if err := json.Unmarshal(msg.Buttons, &m.Buttons); err != nil {
 				return fmt.Errorf("read buttons of outbox message %d: %w", msg.ID, err)

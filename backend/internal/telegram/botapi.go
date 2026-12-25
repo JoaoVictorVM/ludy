@@ -94,9 +94,11 @@ func (t *BotAPI) Run(ctx context.Context, h Handler) error {
 	return ctx.Err()
 }
 
-// Send sends a plain-text message to a chat.
+// Send sends a message to a chat, its text without any formatting.
 func (t *BotAPI) Send(ctx context.Context, chatID int64, m Message) (int64, error) {
-	sent, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: m.Text, ReplyMarkup: keyboard(m.Buttons)})
+	sent, err := t.bot.SendMessage(ctx, &bot.SendMessageParams{
+		ChatID: chatID, Text: m.Text, LinkPreviewOptions: imagePreview(m.ImageURL), ReplyMarkup: keyboard(m.Buttons),
+	})
 	if err != nil {
 		return 0, markRejected(err)
 	}
@@ -106,7 +108,7 @@ func (t *BotAPI) Send(ctx context.Context, chatID int64, m Message) (int64, erro
 // Edit replaces the text and the buttons of a message.
 func (t *BotAPI) Edit(ctx context.Context, chatID, messageID int64, m Message) error {
 	_, err := t.bot.EditMessageText(ctx, &bot.EditMessageTextParams{
-		ChatID: chatID, MessageID: int(messageID), Text: m.Text, ReplyMarkup: keyboard(m.Buttons),
+		ChatID: chatID, MessageID: int(messageID), Text: m.Text, LinkPreviewOptions: imagePreview(m.ImageURL), ReplyMarkup: keyboard(m.Buttons),
 	})
 	return markRejected(err)
 }
@@ -121,6 +123,17 @@ func (t *BotAPI) RemoveButtons(ctx context.Context, chatID, messageID int64) err
 func (t *BotAPI) AnswerTap(ctx context.Context, tapID string) error {
 	_, err := t.bot.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: tapID})
 	return markRejected(err)
+}
+
+// imagePreview shows an image as the preview of a link the text does not have. As
+// the caption of a photo, the text would have a quarter of the space. It returns
+// nil without an image.
+func imagePreview(url string) *models.LinkPreviewOptions {
+	if url == "" {
+		return nil
+	}
+	yes := true
+	return &models.LinkPreviewOptions{URL: &url, PreferLargeMedia: &yes, ShowAboveText: &yes}
 }
 
 // keyboard returns the inline keyboard with buttons, or nil without any.

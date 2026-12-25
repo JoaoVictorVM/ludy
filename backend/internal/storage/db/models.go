@@ -76,6 +76,7 @@ type OutboxMessage struct {
 	Text      string
 	CreatedAt pgtype.Timestamptz
 	Buttons   []byte
+	ImageUrl  pgtype.Text
 }
 
 type PlayLaterEntry struct {
