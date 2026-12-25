@@ -110,7 +110,7 @@ func TestAuthorizedAccountReceivesCommandListOnHelp(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("sent %d messages, want 1: %+v", len(sent), sent)
 	}
-	for _, command := range []string{"/start", "/ajuda"} {
+	for _, command := range []string{"/start", "/registrar", "/jogos", "/ajuda"} {
 		if !strings.Contains(sent[0].Text, command) {
 			t.Errorf("help %q does not list %s", sent[0].Text, command)
 		}
@@ -120,7 +120,7 @@ func TestAuthorizedAccountReceivesCommandListOnHelp(t *testing.T) {
 func TestAuthorizedAccountIsPointedToHelpWhenNotUnderstood(t *testing.T) {
 	for name, text := range map[string]string{
 		"free text":       "joguei duas horas de Hades hoje",
-		"unknown command": "/jogos",
+		"unknown command": "/desconhecido",
 	} {
 		t.Run(name, func(t *testing.T) {
 			bot := apptest.Start(t)

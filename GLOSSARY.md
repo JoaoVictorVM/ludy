@@ -17,7 +17,7 @@ A vontade declarada de comprar um jogo, que pode ser resolvida (comprou) ou canc
 _Avoid_: Wishlist, lista de desejos
 
 **Intenção de jogar**:
-A vontade declarada de jogar um jogo, independente de possuí-lo ou ter acesso a ele.
+A vontade declarada de jogar um jogo, independente de possuí-lo ou ter acesso a ele, que pode ser resolvida (começou a jogar) ou cancelada.
 _Avoid_: Backlog, "quero jogar" como posse
 
 **Resolver** (desejo ou intenção):

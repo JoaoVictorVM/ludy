@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/JoaoVictorVM/ludy/backend/internal/browsing"
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/conversation"
@@ -96,8 +97,9 @@ func (a *App) Run(ctx context.Context) error {
 		}
 		defer func() { <-a.jobs.Stopped() }()
 	}
-	registrar := registration.New(a.catalog, diary.New(a.catalog, a.clock), a.clock)
-	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, a.clock, a.log)
+	d := diary.New(a.catalog, a.clock)
+	registrar := registration.New(a.catalog, d, a.clock)
+	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, browsing.New(d), a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
 

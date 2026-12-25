@@ -54,9 +54,12 @@ const (
 	LibraryEntryCreated     Kind = "library_entry_created"     // library_entries
 	PlayLaterCreated        Kind = "play_later_created"        // play_later_entries
 	PlayLaterResolved       Kind = "play_later_resolved"       // play_later_entries
+	PlayLaterCanceled       Kind = "play_later_canceled"       // play_later_entries
 	AccessCreated           Kind = "access_created"            // game_accesses
+	AccessEnded             Kind = "access_ended"              // game_accesses
 	WishCreated             Kind = "wish_created"              // purchase_wishes
 	WishResolved            Kind = "wish_resolved"             // purchase_wishes
+	WishCanceled            Kind = "wish_canceled"             // purchase_wishes
 	PlaythroughCreated      Kind = "playthrough_created"       // playthroughs
 	PlaythroughEventCreated Kind = "playthrough_event_created" // playthrough_events
 	PlaySessionCreated      Kind = "play_session_created"      // play_sessions
@@ -108,9 +111,10 @@ type Operation struct {
 	Kind      Kind
 	TargetID  int64
 	GameTitle string
-	// Access is the one created, in AccessCreated.
+	// Access is the one created or ended, in AccessCreated and AccessEnded.
 	Access Access
-	// Wish is the one created or resolved, in WishCreated and WishResolved.
+	// Wish is the one created, resolved or canceled, in WishCreated, WishResolved
+	// and WishCanceled.
 	Wish Wish
 	// Status is that of the playthrough created, in PlaythroughCreated.
 	Status Status
@@ -155,16 +159,22 @@ func (d *Diary) FindInLibrary(ctx context.Context, tx pgx.Tx, userID int64, titl
 	}
 	games := make([]Game, len(rows))
 	for i, r := range rows {
-		games[i] = Game{ID: r.ID, Game: catalog.Game{
-			IGDBID: r.IgdbID.Int64, Title: r.Title, Year: int(r.ReleaseYear.Int32), CoverURL: r.CoverUrl.String,
-		}}
-		if r.Platforms != nil {
-			if err := json.Unmarshal(r.Platforms, &games[i].Platforms); err != nil {
-				return nil, fmt.Errorf("read platforms of game %d: %w", r.ID, err)
-			}
+		if games[i], err = storedGame(r); err != nil {
+			return nil, err
 		}
 	}
 	return games, nil
+}
+
+func storedGame(r db.Game) (Game, error) {
+	g := Game{ID: r.ID, Game: catalog.Game{
+		IGDBID: r.IgdbID.Int64, Title: r.Title, Year: int(r.ReleaseYear.Int32), CoverURL: r.CoverUrl.String,
+	}}
+	var err error
+	if g.Platforms, err = readList(r.Platforms); err != nil {
+		return Game{}, fmt.Errorf("read platforms of game %d: %w", r.ID, err)
+	}
+	return g, nil
 }
 
 // PlayLater registers that the user intends to play a game, adding it to the
@@ -221,8 +231,7 @@ func (d *Diary) AddAccess(ctx context.Context, tx pgx.Tx, in Interaction, g Game
 		return nil, fmt.Errorf("resolve wishes: %w", err)
 	}
 	for _, w := range resolved {
-		wish := Wish{Platform: w.Platform.String, Store: w.Store.String}
-		if err := r.record(ctx, Operation{Kind: WishResolved, TargetID: w.ID, Wish: wish}); err != nil {
+		if err := r.record(ctx, Operation{Kind: WishResolved, TargetID: w.ID, Wish: storedWish(w)}); err != nil {
 			return nil, err
 		}
 	}
@@ -413,4 +422,14 @@ func jsonList(list []string) []byte {
 	}
 	data, _ := json.Marshal(list) // strings always encode
 	return data
+}
+
+// readList decodes what jsonList encoded.
+func readList(data []byte) ([]string, error) {
+	if data == nil {
+		return nil, nil
+	}
+	var list []string
+	err := json.Unmarshal(data, &list)
+	return list, err
 }

@@ -34,6 +34,7 @@ type GameAccess struct {
 	Lender         pgtype.Text
 	DueOn          pgtype.Date
 	CreatedAt      pgtype.Timestamptz
+	EndedOn        pgtype.Date
 }
 
 type GameCompletionEstimate struct {

@@ -93,7 +93,7 @@ RETURNING id;
 -- name: ResolvePurchaseWishes :many
 UPDATE purchase_wishes SET status = 'resolved'
 WHERE library_entry_id = @library_entry_id AND status = 'active'
-RETURNING id, platform, store;
+RETURNING *;
 
 -- name: RecordOperation :exec
 INSERT INTO operations (user_id, update_id, kind, target_id, data, created_at)

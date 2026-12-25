@@ -29,18 +29,24 @@ func operation(op diary.Operation) string {
 		return "intenção de jogar"
 	case diary.PlayLaterResolved:
 		return "intenção de jogar resolvida"
+	case diary.PlayLaterCanceled:
+		return "intenção de jogar cancelada"
+	case diary.AccessEnded:
+		return Access(op.Access) + " encerrado"
 	case diary.AccessCreated:
 		return Access(op.Access)
 	case diary.WishCreated:
-		return "desejo de compra" + wishDetails(op.Wish)
+		return Wish(op.Wish)
 	case diary.WishResolved:
-		return "desejo de compra resolvido" + wishDetails(op.Wish)
+		return "desejo de compra resolvido" + WishDetails(op.Wish)
+	case diary.WishCanceled:
+		return "desejo de compra cancelado" + WishDetails(op.Wish)
 	case diary.PlaythroughEventCreated:
 		return Event(op.Event)
 	case diary.PlaySessionCreated:
-		return "sessão de " + playedTime(op.Time)
+		return Session(op.Time)
 	case diary.PlaytimeTotalCreated:
-		return "total declarado de " + playedTime(op.Time)
+		return Total(op.Time)
 	case diary.RatingCreated:
 		return rating(op.Rating)
 	case diary.NoteCreated:
@@ -57,12 +63,6 @@ func operation(op diary.Operation) string {
 		// Caching the catalog's data is not something the user registered.
 	}
 	return ""
-}
-
-func wishDetails(w diary.Wish) string { return inParentheses(w.Platform, w.Store) }
-
-func playedTime(t diary.PlayedTime) string {
-	return Duration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
 }
 
 // rating describes r and the one it replaced, if any.

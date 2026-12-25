@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/JoaoVictorVM/ludy/backend/internal/browsing"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
@@ -21,10 +22,10 @@ import (
 )
 
 // Greeting is the answer to /start.
-const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar, quer jogar ou está jogando, ou /ajuda para ver os comandos."
+const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar, quer jogar ou está jogando, /jogos para ver sua biblioteca ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
-const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/ajuda - mostra esta lista"
+const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/jogos - mostra sua biblioteca por filtros e os detalhes de cada jogo\n/ajuda - mostra esta lista"
 
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
@@ -50,13 +51,14 @@ type Handler struct {
 	outbox       Outbox
 	taps         TapAnswerer
 	registration *registration.Workflow
+	browser      *browsing.Browser
 	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, r *registration.Workflow, c clock.Clock, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, registration: r, clock: c, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, r *registration.Workflow, b *browsing.Browser, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, registration: r, browser: b, clock: c, log: log}
 }
 
 // Handle processes one update, at most once: an update Telegram delivers again
@@ -127,6 +129,9 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 	}
 	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID, Location: location}
 	if u.Tap != nil {
+		if strings.HasPrefix(u.Tap.Data, browsing.Prefix) {
+			return h.browser.Tap(ctx, tx, in, u.Tap.Data)
+		}
 		return h.registration.Tap(ctx, tx, in, u.Tap.Data)
 	}
 	switch name, argument := command(u.Text); name {
@@ -136,6 +141,8 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 		return telegram.Message{Text: Help}, nil
 	case "/registrar":
 		return h.registration.Start(ctx, tx, in, argument)
+	case "/jogos":
+		return h.browser.Menu(), nil
 	case "":
 		if strings.TrimSpace(u.Text) == "" {
 			break // not a text message

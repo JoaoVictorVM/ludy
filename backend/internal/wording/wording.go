@@ -87,6 +87,12 @@ func Access(a diary.Access) string {
 	return text + inParentheses(a.Platform, a.Store, format, lender, due)
 }
 
+// Wish describes w.
+func Wish(w diary.Wish) string { return "desejo de compra" + WishDetails(w) }
+
+// WishDetails tells w from the others of its game, or is empty when nothing does.
+func WishDetails(w diary.Wish) string { return inParentheses(w.Platform, w.Store) }
+
 // Event describes e.
 func Event(e diary.Event) string {
 	var reason string
@@ -94,6 +100,16 @@ func Event(e diary.Event) string {
 		reason = "motivo: " + e.Reason
 	}
 	return events[e.Kind] + inParentheses(onKnownDay(e.OccurredOn), reason)
+}
+
+// Session describes the session t.
+func Session(t diary.PlayedTime) string { return "sessão de " + playedTime(t) }
+
+// Total describes the declared total t.
+func Total(t diary.PlayedTime) string { return "total declarado de " + playedTime(t) }
+
+func playedTime(t diary.PlayedTime) string {
+	return Duration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
 }
 
 // Playtime describes t, which is not zero.
