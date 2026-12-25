@@ -12,6 +12,7 @@ import (
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app/apptest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
+	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram/telegramtest"
 )
 
@@ -232,6 +233,22 @@ func TestDetailsTooLongForAMessageGoInSeveral(t *testing.T) {
 	if sent[0].ImageURL == "" || sent[0].Buttons != nil || sent[2].ImageURL != "" || sent[2].Buttons == nil {
 		t.Error("want the image with the first message and the buttons with the last")
 	}
+}
+
+func TestRestOfATextIsNotSentWithoutItsStart(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	answered(t, bot, id, "Hades", "Anotar", strings.Repeat("a", 4050))
+	list := tap(t, bot, id(), say(t, bot, id(), "/jogos"), "Toda a biblioteca")
+
+	before := len(bot.Sent())
+	bot.Telegram.FailSends(telegram.ErrRejected)
+	bot.Tap(t, id(), apptest.AuthorizedID, list, "1. Hades")
+
+	if sent := bot.Sent()[before:]; len(sent) != 0 || outboxSize(t, bot) != 0 {
+		t.Errorf("sent %d messages and kept %d, want none", len(sent), outboxSize(t, bot))
+	}
+	wantText(t, say(t, bot, id(), "/jogos"), "O que você quer ver?")
 }
 
 func TestEndingTheOnlyOwnedAccessTakesTheGameOutOfTheCollection(t *testing.T) {

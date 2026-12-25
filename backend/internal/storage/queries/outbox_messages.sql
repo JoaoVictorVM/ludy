@@ -10,3 +10,6 @@ LIMIT 1;
 
 -- name: DeleteOutboxMessage :exec
 DELETE FROM outbox_messages WHERE id = @id;
+
+-- name: DeleteOutboxMessagesOfUpdate :exec
+DELETE FROM outbox_messages WHERE update_id = @update_id;

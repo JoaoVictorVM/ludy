@@ -110,7 +110,8 @@ func NewWorker(pool *pgxpool.Pool, sender Sender, log *slog.Logger) *Worker {
 // last attempt the failing message is dropped instead. Each message
 // is deleted once sent, so another job for the same chat finds less to send.
 // A message Telegram refuses is dropped, since sending it again would fail
-// again.
+// again. The rest of a text sent in several goes with it, so that no buttons
+// arrive without what they are about.
 func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	q := db.New(w.pool)
 	for {
@@ -146,6 +147,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 				}); err != nil {
 					return err
 				}
+			}
+			if sendErr != nil && msg.UpdateID.Valid {
+				return q.DeleteOutboxMessagesOfUpdate(ctx, msg.UpdateID)
 			}
 			return q.DeleteOutboxMessage(ctx, msg.ID)
 		})

@@ -46,6 +46,15 @@ func (q *Queries) DeleteOutboxMessage(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteOutboxMessagesOfUpdate = `-- name: DeleteOutboxMessagesOfUpdate :exec
+DELETE FROM outbox_messages WHERE update_id = $1
+`
+
+func (q *Queries) DeleteOutboxMessagesOfUpdate(ctx context.Context, updateID pgtype.Int8) error {
+	_, err := q.db.Exec(ctx, deleteOutboxMessagesOfUpdate, updateID)
+	return err
+}
+
 const nextOutboxMessage = `-- name: NextOutboxMessage :one
 SELECT id, chat_id, text, created_at, buttons, image_url, update_id FROM outbox_messages
 WHERE chat_id = $1
