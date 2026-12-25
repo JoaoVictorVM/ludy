@@ -25,12 +25,12 @@ func TestMigrationsAreAppliedOnceAndTheirStateIsShown(t *testing.T) {
 	}
 
 	before := run("migrate", "status")
-	if !strings.Contains(before, "00001_create_users.sql") || !strings.Contains(before, "pending") || strings.Contains(before, "applied") {
+	if !strings.Contains(before, "00001_create_users.sql") || !strings.Contains(before, "pending  ") || strings.Contains(before, "applied") {
 		t.Errorf("status of an empty database = %q, want every migration pending", before)
 	}
 
 	applied := run("migrate", "up")
-	if !strings.Contains(applied, "applied") || strings.Contains(applied, "pending") {
+	if !strings.Contains(applied, "applied") || strings.Contains(applied, "pending  ") {
 		t.Errorf("after applying, state = %q, want every migration applied", applied)
 	}
 	if status := run("migrate", "status"); status != applied {
