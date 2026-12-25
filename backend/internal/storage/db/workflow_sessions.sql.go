@@ -45,6 +45,24 @@ func (q *Queries) DeleteWorkflowSession(ctx context.Context, userID int64) error
 	return err
 }
 
+const deleteWorkflowSessionAboutGame = `-- name: DeleteWorkflowSessionAboutGame :exec
+DELETE FROM workflow_sessions
+WHERE user_id = $1
+  AND (state -> 'game' -> 'id' = to_jsonb($2::bigint)
+       OR state -> 'options' @> jsonb_build_array(jsonb_build_object('id', $2::bigint)))
+`
+
+type DeleteWorkflowSessionAboutGameParams struct {
+	UserID int64
+	GameID int64
+}
+
+// Deletes the workflow in progress if it is about the game or offers it.
+func (q *Queries) DeleteWorkflowSessionAboutGame(ctx context.Context, arg DeleteWorkflowSessionAboutGameParams) error {
+	_, err := q.db.Exec(ctx, deleteWorkflowSessionAboutGame, arg.UserID, arg.GameID)
+	return err
+}
+
 const getWorkflowSession = `-- name: GetWorkflowSession :one
 SELECT id, user_id, step, state, expires_at FROM workflow_sessions WHERE user_id = $1 AND expires_at > $2
 `

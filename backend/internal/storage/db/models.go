@@ -78,6 +78,20 @@ type OutboxMessage struct {
 	CreatedAt pgtype.Timestamptz
 	Buttons   []byte
 	ImageUrl  pgtype.Text
+	UpdateID  pgtype.Int8
+}
+
+type PendingAction struct {
+	ID          int64
+	UserID      int64
+	UpdateID    int64
+	Operation   string
+	Arguments   []byte
+	Fingerprint string
+	Status      string
+	MessageID   pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
 }
 
 type PlayLaterEntry struct {

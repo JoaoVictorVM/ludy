@@ -32,6 +32,7 @@ type Fake struct {
 	answered []string
 	taps     map[int64]telegram.Update // delivered, by update ID
 	fails    []error
+	editErrs []error
 }
 
 // New returns a Fake transport.
@@ -52,6 +53,14 @@ func (f *Fake) FailSends(errs ...error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fails = append(f.fails, errs...)
+}
+
+// FailEdits makes the next removals of buttons fail with errs, one error per
+// attempt.
+func (f *Fake) FailEdits(errs ...error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.editErrs = append(f.editErrs, errs...)
 }
 
 // Send records the message, unless FailSends made it fail.
@@ -79,10 +88,16 @@ func (f *Fake) Edit(_ context.Context, chatID, messageID int64, m telegram.Messa
 	return nil
 }
 
-// RemoveButtons records the message as edited to have no buttons.
+// RemoveButtons records the message as edited to have no buttons, unless
+// FailEdits made it fail.
 func (f *Fake) RemoveButtons(_ context.Context, chatID, messageID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.editErrs) > 0 {
+		err := f.editErrs[0]
+		f.editErrs = f.editErrs[1:]
+		return err
+	}
 	m, err := f.current(chatID, messageID)
 	if err != nil {
 		return err

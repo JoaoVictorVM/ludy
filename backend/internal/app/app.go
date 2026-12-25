@@ -1,6 +1,6 @@
 // Package app wires the bot together: it prepares the authorized user, feeds
 // Telegram updates to the conversation handler and works the jobs that send
-// replies and refresh what is stored about games.
+// replies, expire pending actions and refresh what is stored about games.
 package app
 
 import (
@@ -22,6 +22,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/conversation"
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
+	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
 	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
@@ -33,6 +34,8 @@ type Config struct {
 	AuthorizedTelegramID int64
 	// Timezone is the IANA time zone of the authorized user.
 	Timezone string
+	// PendingActionTTL is how long the user has to approve a pending action.
+	PendingActionTTL time.Duration
 	// ManualJobs leaves jobs for tests to work, through apptest, instead of
 	// working them in the background.
 	ManualJobs bool
@@ -68,6 +71,7 @@ func New(cfg Config, pool *pgxpool.Pool, transport telegram.Transport, games cat
 	if !cfg.ManualJobs {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, outbox.NewWorker(pool, transport, log))
+		river.AddWorker(workers, pending.NewExpiryWorker(pool, transport, log))
 		river.AddWorker(workers, diary.NewRefreshWorker(pool, games, c))
 		riverCfg.Workers = workers
 		riverCfg.Queues = map[string]river.QueueConfig{outbox.Queue: {MaxWorkers: 1}, diary.RefreshQueue: {MaxWorkers: 1}}
@@ -99,7 +103,8 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	d := diary.New(a.catalog, a.clock)
 	registrar := registration.New(a.catalog, d, a.clock)
-	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, browsing.New(d), a.clock, a.log)
+	actions := pending.New(d, a.jobs, a.clock, a.cfg.PendingActionTTL)
+	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, browsing.New(d), actions, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
 

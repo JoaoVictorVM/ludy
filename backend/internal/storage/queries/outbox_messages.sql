@@ -1,6 +1,6 @@
 -- name: AddOutboxMessage :exec
-INSERT INTO outbox_messages (chat_id, text, image_url, buttons, created_at)
-VALUES (@chat_id, @text, @image_url, @buttons, @created_at);
+INSERT INTO outbox_messages (chat_id, update_id, text, image_url, buttons, created_at)
+VALUES (@chat_id, @update_id, @text, @image_url, @buttons, @created_at);
 
 -- name: NextOutboxMessage :one
 SELECT * FROM outbox_messages

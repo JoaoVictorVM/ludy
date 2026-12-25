@@ -16,6 +16,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/browsing"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
+	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
 	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
@@ -25,14 +26,14 @@ import (
 const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar, quer jogar ou está jogando, /jogos para ver sua biblioteca ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
-const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/jogos - mostra sua biblioteca por filtros e os detalhes de cada jogo\n/ajuda - mostra esta lista"
+const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/jogos - mostra sua biblioteca por filtros e os detalhes de cada jogo, de onde dá para excluir registros\n/ajuda - mostra esta lista"
 
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."
 
 // Outbox stores replies to send after the transaction that writes them commits.
 type Outbox interface {
-	Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Message) error
+	Add(ctx context.Context, tx pgx.Tx, chatID, updateID int64, m telegram.Message) error
 }
 
 // TapAnswerer tells Telegram that a tap was handled.
@@ -52,13 +53,14 @@ type Handler struct {
 	taps         TapAnswerer
 	registration *registration.Workflow
 	browser      *browsing.Browser
+	pending      *pending.Actions
 	clock        clock.Clock
 	log          *slog.Logger
 }
 
 // NewHandler returns a Handler serving only authorizedID.
-func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, r *registration.Workflow, b *browsing.Browser, c clock.Clock, log *slog.Logger) *Handler {
-	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, registration: r, browser: b, clock: c, log: log}
+func NewHandler(authorizedID int64, pool *pgxpool.Pool, outbox Outbox, taps TapAnswerer, r *registration.Workflow, b *browsing.Browser, p *pending.Actions, c clock.Clock, log *slog.Logger) *Handler {
+	return &Handler{authorizedID: authorizedID, pool: pool, outbox: outbox, taps: taps, registration: r, browser: b, pending: p, clock: c, log: log}
 }
 
 // Handle processes one update, at most once: an update Telegram delivers again
@@ -94,7 +96,7 @@ func (h *Handler) Handle(ctx context.Context, u telegram.Update) error {
 		if err != nil {
 			return err
 		}
-		return h.outbox.Add(ctx, tx, u.ChatID, reply)
+		return h.outbox.Add(ctx, tx, u.ChatID, u.ID, reply)
 	})
 	if err != nil {
 		return fmt.Errorf("process update: %w", err)
@@ -129,8 +131,11 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 	}
 	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID, Location: location}
 	if u.Tap != nil {
-		if strings.HasPrefix(u.Tap.Data, browsing.Prefix) {
+		switch {
+		case strings.HasPrefix(u.Tap.Data, browsing.Prefix):
 			return h.browser.Tap(ctx, tx, in, u.Tap.Data)
+		case strings.HasPrefix(u.Tap.Data, pending.Prefix):
+			return h.pending.Tap(ctx, tx, in, u.Tap.Data)
 		}
 		return h.registration.Tap(ctx, tx, in, u.Tap.Data)
 	}

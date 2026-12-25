@@ -13,3 +13,10 @@ WHERE id = @id;
 
 -- name: DeleteWorkflowSession :exec
 DELETE FROM workflow_sessions WHERE user_id = @user_id;
+
+-- name: DeleteWorkflowSessionAboutGame :exec
+-- Deletes the workflow in progress if it is about the game or offers it.
+DELETE FROM workflow_sessions
+WHERE user_id = @user_id
+  AND (state -> 'game' -> 'id' = to_jsonb(@game_id::bigint)
+       OR state -> 'options' @> jsonb_build_array(jsonb_build_object('id', @game_id::bigint)));

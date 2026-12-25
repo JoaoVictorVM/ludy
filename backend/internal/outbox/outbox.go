@@ -54,10 +54,10 @@ func New(jobs *river.Client[pgx.Tx], c clock.Clock) *Outbox {
 	return &Outbox{jobs: jobs, clock: c}
 }
 
-// Add stores m for chatID in tx and schedules its delivery. Nothing is
+// Add stores m, which answers an update of chatID, in tx and schedules its delivery. Nothing is
 // sent if tx rolls back. A text too long for a message goes in several, the image
 // with the first and the buttons with the last.
-func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Message) error {
+func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID, updateID int64, m telegram.Message) error {
 	var buttons []byte
 	if len(m.Buttons) > 0 {
 		var err error
@@ -68,7 +68,7 @@ func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Me
 	texts := split(m.Text)
 	for i, text := range texts {
 		part := db.AddOutboxMessageParams{
-			ChatID: chatID, Text: text, CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
+			ChatID: chatID, UpdateID: pgtype.Int8{Int64: updateID, Valid: true}, Text: text, CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
 		}
 		if i == 0 {
 			part.ImageUrl = pgtype.Text{String: m.ImageURL, Valid: m.ImageURL != ""}
@@ -127,7 +127,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 				return fmt.Errorf("read buttons of outbox message %d: %w", msg.ID, err)
 			}
 		}
-		_, sendErr := w.sender.Send(ctx, msg.ChatID, m)
+		messageID, sendErr := w.sender.Send(ctx, msg.ChatID, m)
 		lastAttempt := job.Attempt >= job.MaxAttempts
 		switch {
 		case errors.Is(sendErr, telegram.ErrRejected):
@@ -138,8 +138,19 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 			// Newer messages keep their own jobs, so they are still tried.
 			w.log.Error("giving up on a message after the last attempt", "outbox_message_id", msg.ID, "error", sendErr)
 		}
-		if err := q.DeleteOutboxMessage(ctx, msg.ID); err != nil {
-			return fmt.Errorf("delete outbox message %d: %w", msg.ID, err)
+		err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+			q := db.New(tx)
+			if sendErr == nil && msg.Buttons != nil && msg.UpdateID.Valid {
+				if err := q.SetPendingActionMessage(ctx, db.SetPendingActionMessageParams{
+					UpdateID: msg.UpdateID.Int64, MessageID: pgtype.Int8{Int64: messageID, Valid: true},
+				}); err != nil {
+					return err
+				}
+			}
+			return q.DeleteOutboxMessage(ctx, msg.ID)
+		})
+		if err != nil {
+			return fmt.Errorf("finish outbox message %d: %w", msg.ID, err)
 		}
 		if sendErr != nil && lastAttempt {
 			return fmt.Errorf("send outbox message %d: %w", msg.ID, sendErr)
