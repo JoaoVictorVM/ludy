@@ -16,6 +16,9 @@ import (
 // DefaultTimezone is used when LUDY_TIMEZONE is not set.
 const DefaultTimezone = "America/Sao_Paulo"
 
+// DefaultPendingActionTTL is used when LUDY_PENDING_ACTION_TTL is not set.
+const DefaultPendingActionTTL = 24 * time.Hour
+
 // tokenFormat is the shape of a Telegram bot token: the bot's ID and a secret.
 // The token goes into the Bot API URL, where other characters could break the
 // URL and surface the token in an error.
@@ -51,6 +54,8 @@ type Config struct {
 	AuthorizedTelegramID int64
 	Timezone             string
 	DatabaseURL          string
+	// PendingActionTTL is how long the user has to approve a pending action.
+	PendingActionTTL time.Duration
 	// The IGDB credentials are both empty in an installation without catalog.
 	IGDBClientID     string
 	IGDBClientSecret string
@@ -74,6 +79,8 @@ func Load(getenv func(string) string) (Config, error) {
 		TelegramToken: required("TELEGRAM_BOT_TOKEN"),
 		DatabaseURL:   databaseURL,
 		Timezone:      strings.TrimSpace(getenv("LUDY_TIMEZONE")),
+
+		PendingActionTTL: DefaultPendingActionTTL,
 	}
 	if strings.TrimSpace(getenv("IGDB_CLIENT_ID")+getenv("IGDB_CLIENT_SECRET")) != "" {
 		cfg.IGDBClientID = required("IGDB_CLIENT_ID")
@@ -84,6 +91,11 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if !ValidTimezone(cfg.Timezone) {
 		errs = append(errs, errors.New("LUDY_TIMEZONE must be an IANA time zone, such as "+DefaultTimezone))
+	}
+	if raw := strings.TrimSpace(getenv("LUDY_PENDING_ACTION_TTL")); raw != "" {
+		if cfg.PendingActionTTL, err = time.ParseDuration(raw); err != nil || cfg.PendingActionTTL <= 0 {
+			errs = append(errs, errors.New("LUDY_PENDING_ACTION_TTL must be a positive duration, such as 24h"))
+		}
 	}
 	if cfg.TelegramToken != "" && !ValidTelegramToken(cfg.TelegramToken) {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN is not a valid bot token; copy it again from @BotFather"))
