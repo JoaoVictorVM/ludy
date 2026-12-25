@@ -13,10 +13,11 @@ import (
 
 // Message is a message the bot sent, or what an edit turned it into.
 type Message struct {
-	ID      int64
-	ChatID  int64
-	Text    string
-	Buttons [][]telegram.Button
+	ID       int64
+	ChatID   int64
+	Text     string
+	ImageURL string
+	Buttons  [][]telegram.Button
 }
 
 // Fake is a telegram.Transport whose updates are delivered by the test and
@@ -63,7 +64,7 @@ func (f *Fake) Send(_ context.Context, chatID int64, m telegram.Message) (int64,
 		return 0, err
 	}
 	id := int64(len(f.sent) + 1)
-	f.sent = append(f.sent, Message{ID: id, ChatID: chatID, Text: m.Text, Buttons: m.Buttons})
+	f.sent = append(f.sent, Message{ID: id, ChatID: chatID, Text: m.Text, ImageURL: m.ImageURL, Buttons: m.Buttons})
 	return id, nil
 }
 
@@ -74,7 +75,7 @@ func (f *Fake) Edit(_ context.Context, chatID, messageID int64, m telegram.Messa
 	if _, err := f.current(chatID, messageID); err != nil {
 		return err
 	}
-	f.edited = append(f.edited, Message{ID: messageID, ChatID: chatID, Text: m.Text, Buttons: m.Buttons})
+	f.edited = append(f.edited, Message{ID: messageID, ChatID: chatID, Text: m.Text, ImageURL: m.ImageURL, Buttons: m.Buttons})
 	return nil
 }
 

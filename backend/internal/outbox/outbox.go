@@ -55,7 +55,8 @@ func New(jobs *river.Client[pgx.Tx], c clock.Clock) *Outbox {
 }
 
 // Add stores m for chatID in tx and schedules its delivery. Nothing is
-// sent if tx rolls back.
+// sent if tx rolls back. A text too long for a message goes in several, the image
+// with the first and the buttons with the last.
 func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Message) error {
 	var buttons []byte
 	if len(m.Buttons) > 0 {
@@ -64,14 +65,20 @@ func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, chatID int64, m telegram.Me
 			return fmt.Errorf("encode buttons: %w", err)
 		}
 	}
-	err := db.New(tx).AddOutboxMessage(ctx, db.AddOutboxMessageParams{
-		ChatID:    chatID,
-		Text:      m.Text,
-		Buttons:   buttons,
-		CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
-	})
-	if err != nil {
-		return fmt.Errorf("store outbox message: %w", err)
+	texts := split(m.Text)
+	for i, text := range texts {
+		part := db.AddOutboxMessageParams{
+			ChatID: chatID, Text: text, CreatedAt: pgtype.Timestamptz{Time: o.clock.Now(), Valid: true},
+		}
+		if i == 0 {
+			part.ImageUrl = pgtype.Text{String: m.ImageURL, Valid: m.ImageURL != ""}
+		}
+		if i == len(texts)-1 {
+			part.Buttons = buttons
+		}
+		if err := db.New(tx).AddOutboxMessage(ctx, part); err != nil {
+			return fmt.Errorf("store outbox message: %w", err)
+		}
 	}
 	if _, err := o.jobs.InsertTx(ctx, tx, Args{ChatID: chatID}, nil); err != nil {
 		return fmt.Errorf("schedule outbox delivery: %w", err)
@@ -114,7 +121,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		if err != nil {
 			return fmt.Errorf("read outbox: %w", err)
 		}
-		m := telegram.Message{Text: msg.Text}
+		m := telegram.Message{Text: msg.Text, ImageURL: msg.ImageUrl.String}
 		if msg.Buttons != nil {
 			if err := json.Unmarshal(msg.Buttons, &m.Buttons); err != nil {
 				return fmt.Errorf("read buttons of outbox message %d: %w", msg.ID, err)

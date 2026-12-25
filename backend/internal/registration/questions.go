@@ -13,6 +13,7 @@ import (
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
+	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
 )
 
 // The steps that ask about the event. Those in required need
@@ -94,8 +95,7 @@ const (
 )
 
 const (
-	typedDate  = "2/1/2006" // also takes leading zeros
-	shownDate  = "02/01/2006"
+	typedDate  = "2/1/2006"    // also takes leading zeros
 	storedDate = time.DateOnly // in state.Answers
 )
 
@@ -310,13 +310,15 @@ func (w *Workflow) save(ctx context.Context, tx pgx.Tx, in diary.Interaction, p 
 	if err != nil {
 		return telegram.Message{}, err
 	}
-	text := summary(done)
+	text := wording.Summary(done)
 	if p.tellsTime() && p.state.Playthrough != 0 {
 		played, err := w.diary.Playtime(ctx, tx, in, p.state.Playthrough)
 		if err != nil {
 			return telegram.Message{}, err
 		}
-		text += describePlaytime(played)
+		if played.Duration > 0 {
+			text += "\n\nTempo da jogatina: " + wording.Playtime(played)
+		}
 	}
 	return telegram.Message{Text: text}, w.finish(ctx, tx, in)
 }
@@ -332,30 +334,4 @@ func (p *progress) day(step string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("read date of %s: %w", step, err)
 	}
 	return day, nil
-}
-
-func describeAccess(a diary.Access) string {
-	text := map[diary.AccessType]string{
-		diary.Owned:        "acesso próprio",
-		diary.Subscription: "acesso por assinatura",
-		diary.Borrowed:     "acesso por empréstimo",
-	}[a.Type]
-	format := map[diary.Format]string{diary.Physical: "mídia física", diary.Digital: "digital"}[a.Format]
-	var lender, due string
-	if a.Lender != "" {
-		lender = "de " + a.Lender
-	}
-	if !a.DueOn.IsZero() {
-		due = "até " + a.DueOn.Format(shownDate)
-	}
-	return text + inParentheses(a.Platform, a.Store, format, lender, due)
-}
-
-// inParentheses lists the details that are not empty, to follow a description.
-func inParentheses(details ...string) string {
-	details = slices.DeleteFunc(details, func(d string) bool { return d == "" })
-	if len(details) == 0 {
-		return ""
-	}
-	return " (" + strings.Join(details, ", ") + ")"
 }

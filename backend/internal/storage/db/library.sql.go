@@ -438,25 +438,26 @@ func (q *Queries) ResolvePlayLaterEntries(ctx context.Context, libraryEntryID in
 const resolvePurchaseWishes = `-- name: ResolvePurchaseWishes :many
 UPDATE purchase_wishes SET status = 'resolved'
 WHERE library_entry_id = $1 AND status = 'active'
-RETURNING id, platform, store
+RETURNING id, library_entry_id, status, platform, store, created_at
 `
 
-type ResolvePurchaseWishesRow struct {
-	ID       int64
-	Platform pgtype.Text
-	Store    pgtype.Text
-}
-
-func (q *Queries) ResolvePurchaseWishes(ctx context.Context, libraryEntryID int64) ([]ResolvePurchaseWishesRow, error) {
+func (q *Queries) ResolvePurchaseWishes(ctx context.Context, libraryEntryID int64) ([]PurchaseWish, error) {
 	rows, err := q.db.Query(ctx, resolvePurchaseWishes, libraryEntryID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ResolvePurchaseWishesRow
+	var items []PurchaseWish
 	for rows.Next() {
-		var i ResolvePurchaseWishesRow
-		if err := rows.Scan(&i.ID, &i.Platform, &i.Store); err != nil {
+		var i PurchaseWish
+		if err := rows.Scan(
+			&i.ID,
+			&i.LibraryEntryID,
+			&i.Status,
+			&i.Platform,
+			&i.Store,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
