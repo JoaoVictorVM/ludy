@@ -11,9 +11,11 @@ import (
 func TestButtonDataFitsInTelegramsLimit(t *testing.T) {
 	genre := genreKey("Um gênero com um nome bem comprido mesmo")
 	for _, filter := range []diary.Filter{diary.OfGenre, diary.NotStarted} {
-		data := list{page: 999, filter: filter, genre: genre}.data(actionEndAccess, 99999999, 99999999)
-		if len(data) > 64 {
-			t.Errorf("%q has %d bytes, more than 64", data, len(data))
+		l := list{page: 999, filter: filter, genre: genre}
+		for _, data := range []string{l.data(actionEndAccess, 99999999, 99999999), l.data(actionDelete, 99999999, 999)} {
+			if len(data) > 64 {
+				t.Errorf("%q has %d bytes, more than 64", data, len(data))
+			}
 		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/outbox"
+	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/storagetest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
@@ -47,6 +48,7 @@ type Bot struct {
 	ctx       context.Context
 	stop      func()
 	jobs      *rivertest.Worker[outbox.Args, pgx.Tx]
+	expiry    *rivertest.Worker[pending.ExpiryArgs, pgx.Tx]
 	refresh   *rivertest.Worker[diary.RefreshArgs, pgx.Tx]
 	jobClient *river.Client[pgx.Tx]
 }
@@ -89,7 +91,7 @@ func Start(t *testing.T, opts ...Option) *Bot {
 // a restart with different configuration.
 func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 	t.Helper()
-	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo", ManualJobs: true}
+	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo", PendingActionTTL: 24 * time.Hour, ManualJobs: true}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -134,6 +136,7 @@ func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 		// The worker reads the fake clock, so retries are scheduled in fake time.
 		riverCfg := &river.Config{Test: river.TestConfig{Time: clk}}
 		b.jobs = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, outbox.NewWorker(pool, fake, log))
+		b.expiry = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, pending.NewExpiryWorker(pool, fake, log))
 		b.refresh = rivertest.NewWorker(t, riverpgxv5.New(nil), riverCfg, diary.NewRefreshWorker(pool, games, clk))
 		if b.jobClient, err = river.NewClient(riverpgxv5.New(nil), riverCfg); err != nil {
 			t.Fatalf("build job client: %v", err)
@@ -200,7 +203,11 @@ func (b *Bot) RunDueJobs(t *testing.T) {
 			ran = true
 			// A failed job is an outcome under test, recorded in the job row; only
 			// a failure to run it at all stops the test.
-			if res, err := b.jobs.WorkJob(ctx, t, tx, job); res == nil {
+			work := b.jobs.WorkJob
+			if job.Kind == (pending.ExpiryArgs{}).Kind() {
+				work = b.expiry.WorkJob
+			}
+			if res, err := work(ctx, t, tx, job); res == nil {
 				return fmt.Errorf("work job %d: %w", id, err)
 			}
 			return nil

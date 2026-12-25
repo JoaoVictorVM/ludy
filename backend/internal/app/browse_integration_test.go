@@ -12,6 +12,7 @@ import (
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/app/apptest"
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
+	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram/telegramtest"
 )
 
@@ -54,6 +55,7 @@ func TestEachFilterListsExactlyItsGames(t *testing.T) {
 		"Abandonados":           {"Outro"},
 		"Concluídos neste ano":  {"Celeste"},
 		"Possuídos sem começar": {"Hades (2020)"},
+		"Toda a biblioteca":     {"Celeste", "Doom", "Hades (2020)", "Manual", "Outro"},
 	} {
 		wantGames(t, tap(t, bot, id(), menu, filter), want...)
 	}
@@ -177,7 +179,7 @@ Anotações:
 	if details.Text != want {
 		t.Errorf("details:\n%s\n\nwant:\n%s", details.Text, want)
 	}
-	wantLabels := []string{"Encerrar acesso próprio (PC, Steam, digital)", "Encerrar acesso por empréstimo (de Ana)", "Voltar à lista"}
+	wantLabels := []string{"Encerrar acesso próprio (PC, Steam, digital)", "Encerrar acesso por empréstimo (de Ana)", "Excluir registro", "Voltar à lista"}
 	if !slices.Equal(labels(details), wantLabels) {
 		t.Errorf("buttons %q, want %q", labels(details), wantLabels)
 	}
@@ -233,6 +235,22 @@ func TestDetailsTooLongForAMessageGoInSeveral(t *testing.T) {
 	}
 }
 
+func TestRestOfATextIsNotSentWithoutItsStart(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	answered(t, bot, id, "Hades", "Anotar", strings.Repeat("a", 4050))
+	list := tap(t, bot, id(), say(t, bot, id(), "/jogos"), "Toda a biblioteca")
+
+	before := len(bot.Sent())
+	bot.Telegram.FailSends(telegram.ErrRejected)
+	bot.Tap(t, id(), apptest.AuthorizedID, list, "1. Hades")
+
+	if sent := bot.Sent()[before:]; len(sent) != 0 || outboxSize(t, bot) != 0 {
+		t.Errorf("sent %d messages and kept %d, want none", len(sent), outboxSize(t, bot))
+	}
+	wantText(t, say(t, bot, id(), "/jogos"), "O que você quer ver?")
+}
+
 func TestEndingTheOnlyOwnedAccessTakesTheGameOutOfTheCollection(t *testing.T) {
 	bot := apptest.Start(t)
 	id := updateIDs()
@@ -250,7 +268,7 @@ func TestEndingTheOnlyOwnedAccessTakesTheGameOutOfTheCollection(t *testing.T) {
 	wantRows(t, bot, storedPlaythroughs, "Hades|playing")
 	details = tap(t, bot, id(), done, "Ver detalhes")
 	wantText(t, details, "- acesso próprio, encerrado em 14/12/2026")
-	if want := []string{"Voltar à lista"}; !slices.Equal(labels(details), want) {
+	if want := []string{"Excluir registro", "Voltar à lista"}; !slices.Equal(labels(details), want) {
 		t.Errorf("buttons %q, want %q", labels(details), want)
 	}
 	if n := count(t, bot, "operations WHERE kind = 'access_ended'"); n != 1 {

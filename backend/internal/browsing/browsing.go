@@ -1,6 +1,6 @@
 // Package browsing is /jogos: it lists the games of the library that pass a
 // filter, by pages, and shows the details of each, from where accesses, wishes and
-// intentions can be ended. Each button carries all that it needs, so nothing is
+// intentions can be ended and any record chosen to be deleted. Each button carries all that it needs, so nothing is
 // stored and buttons never expire.
 package browsing
 
@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
+	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
 )
@@ -31,6 +33,7 @@ const (
 	actionEndAccess       = "access" // the access's ID, the game's ID
 	actionCancelWish      = "wish"   // the wish's ID, the game's ID
 	actionCancelPlayLater = "later"  // the intention's ID, the game's ID
+	actionDelete          = "delete" // the game's ID, the page of its records
 )
 
 const (
@@ -53,6 +56,7 @@ var filters = []struct {
 	{diary.OnPause, "Pausados"},
 	{diary.GivenUp, "Abandonados"},
 	{diary.CompletedThisYear, "Concluídos neste ano"},
+	{diary.Everything, "Toda a biblioteca"},
 }
 
 // filterLabel returns the label of f, or "" when it is not in the menu.
@@ -125,7 +129,7 @@ func (b *Browser) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, data
 		valid = valid && err == nil
 		return n
 	}
-	var id, gameID int64
+	var id, gameID, page int64
 	switch action {
 	case actionMenu:
 		return b.Menu(), nil
@@ -134,6 +138,8 @@ func (b *Browser) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, data
 	case actionList:
 	case actionGame:
 		gameID = number()
+	case actionDelete:
+		gameID, page = number(), number()
 	case actionEndAccess, actionCancelWish, actionCancelPlayLater:
 		id, gameID = number(), number()
 	default:
@@ -153,6 +159,8 @@ func (b *Browser) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, data
 		return b.games(ctx, tx, in, l)
 	case actionGame:
 		return b.details(ctx, tx, in, l, gameID)
+	case actionDelete:
+		return b.records(ctx, tx, in, l, gameID, int(page))
 	case actionEndAccess:
 		done, err = b.diary.EndAccess(ctx, tx, in, id)
 	case actionCancelWish:
@@ -203,9 +211,8 @@ func (b *Browser) games(ctx context.Context, tx pgx.Tx, in diary.Interaction, l 
 	if len(games) == 0 {
 		return telegram.Message{Text: title + ": nenhum jogo.", Buttons: [][]telegram.Button{toMenu()}}, nil
 	}
-	pages := (len(games) + pageSize - 1) / pageSize
-	l.page = max(1, min(l.page, pages))
-	first := (l.page - 1) * pageSize
+	var first, pages int
+	l.page, first, pages = turnTo(l.page, len(games))
 
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s: %d jogo", title, len(games))
@@ -222,17 +229,32 @@ func (b *Browser) games(ctx context.Context, tx pgx.Tx, in diary.Interaction, l 
 		fmt.Fprintf(&text, "\n%d. %s", number, wording.Game(g))
 		rows = append(rows, []telegram.Button{{Text: fmt.Sprintf("%d. %s", number, wording.GameName(g)), Data: l.data(actionGame, g.ID)}})
 	}
-	var turn []telegram.Button
-	if l.page > 1 {
-		turn = append(turn, telegram.Button{Text: "Anterior", Data: list{l.page - 1, l.filter, l.genre}.data(actionList)})
-	}
-	if l.page < pages {
-		turn = append(turn, telegram.Button{Text: "Próxima", Data: list{l.page + 1, l.filter, l.genre}.data(actionList)})
-	}
-	if turn != nil {
-		rows = append(rows, turn)
-	}
+	rows = append(rows, turns(l.page, pages, func(page int) string { return list{page, l.filter, l.genre}.data(actionList) })...)
 	return telegram.Message{Text: text.String(), Buttons: append(rows, toMenu())}, nil
+}
+
+// turnTo returns the page closest to page of a list of n items, not empty, with
+// the index of its first item and the number of pages.
+func turnTo(page, n int) (closest, first, pages int) {
+	pages = (n + pageSize - 1) / pageSize
+	closest = max(1, min(page, pages))
+	return closest, (closest - 1) * pageSize, pages
+}
+
+// turns returns the row of buttons to the pages next to page, if any, whose data
+// comes from data.
+func turns(page, pages int, data func(page int) string) [][]telegram.Button {
+	var turn []telegram.Button
+	if page > 1 {
+		turn = append(turn, telegram.Button{Text: "Anterior", Data: data(page - 1)})
+	}
+	if page < pages {
+		turn = append(turn, telegram.Button{Text: "Próxima", Data: data(page + 1)})
+	}
+	if turn == nil {
+		return nil
+	}
+	return [][]telegram.Button{turn}
 }
 
 // title returns the title of l and the genre its key stands for, if any.
@@ -255,7 +277,7 @@ func (b *Browser) title(ctx context.Context, tx pgx.Tx, in diary.Interaction, l 
 func (b *Browser) details(ctx context.Context, tx pgx.Tx, in diary.Interaction, l list, gameID int64) (telegram.Message, error) {
 	g, err := b.diary.Details(ctx, tx, in, gameID)
 	if errors.Is(err, diary.ErrNotInLibrary) {
-		return telegram.Message{Text: "Esse jogo não está mais na sua biblioteca.", Buttons: [][]telegram.Button{l.back()}}, nil
+		return l.gone(), nil
 	}
 	if err != nil {
 		return telegram.Message{}, err
@@ -279,7 +301,40 @@ func (b *Browser) details(ctx context.Context, tx pgx.Tx, in diary.Interaction, 
 			offer("Cancelar intenção de jogar", actionCancelPlayLater, p.ID)
 		}
 	}
-	return telegram.Message{Text: describe(g), ImageURL: g.CoverURL, Buttons: append(rows, l.back())}, nil
+	rows = append(rows, []telegram.Button{{Text: "Excluir registro", Data: l.data(actionDelete, gameID, 1)}}, l.back())
+	return telegram.Message{Text: describe(g), ImageURL: g.CoverURL, Buttons: rows}, nil
+}
+
+// records shows a page of the records of a game, to choose which one to delete.
+// Choosing only prepares the deletion.
+func (b *Browser) records(ctx context.Context, tx pgx.Tx, in diary.Interaction, l list, gameID int64, page int) (telegram.Message, error) {
+	g, err := b.diary.Details(ctx, tx, in, gameID)
+	if errors.Is(err, diary.ErrNotInLibrary) {
+		return l.gone(), nil
+	}
+	if err != nil {
+		return telegram.Message{}, err
+	}
+	records := slices.DeleteFunc(g.Records(), func(r diary.Record) bool { return !r.Deletable() })
+	page, first, pages := turnTo(page, len(records))
+	text := "O que você quer excluir de " + wording.GameName(g.Game) + "? Nada é excluído antes de você aprovar."
+	if pages > 1 {
+		text += fmt.Sprintf(" Esta é a página %d de %d.", page, pages)
+	}
+	text += "\n"
+	var rows [][]telegram.Button
+	for i, r := range records[first:min(first+pageSize, len(records))] {
+		label := fmt.Sprintf("%d. %s", first+i+1, wording.Record(r))
+		text += "\n" + label
+		rows = append(rows, []telegram.Button{{Text: label, Data: pending.DeletionData(diary.Target{Kind: r.Kind, GameID: gameID, ID: r.ID})}})
+	}
+	rows = append(rows, turns(page, pages, func(page int) string { return l.data(actionDelete, gameID, int64(page)) })...)
+	return telegram.Message{Text: text, Buttons: append(rows, []telegram.Button{{Text: "Ver detalhes", Data: l.data(actionGame, gameID)}})}, nil
+}
+
+// gone answers a tap about a game no longer in the library.
+func (l list) gone() telegram.Message {
+	return telegram.Message{Text: "Esse jogo não está mais na sua biblioteca.", Buttons: [][]telegram.Button{l.back()}}
 }
 
 func (l list) back() []telegram.Button {

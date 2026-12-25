@@ -12,12 +12,13 @@ import (
 )
 
 const addOutboxMessage = `-- name: AddOutboxMessage :exec
-INSERT INTO outbox_messages (chat_id, text, image_url, buttons, created_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO outbox_messages (chat_id, update_id, text, image_url, buttons, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type AddOutboxMessageParams struct {
 	ChatID    int64
+	UpdateID  pgtype.Int8
 	Text      string
 	ImageUrl  pgtype.Text
 	Buttons   []byte
@@ -27,6 +28,7 @@ type AddOutboxMessageParams struct {
 func (q *Queries) AddOutboxMessage(ctx context.Context, arg AddOutboxMessageParams) error {
 	_, err := q.db.Exec(ctx, addOutboxMessage,
 		arg.ChatID,
+		arg.UpdateID,
 		arg.Text,
 		arg.ImageUrl,
 		arg.Buttons,
@@ -44,8 +46,17 @@ func (q *Queries) DeleteOutboxMessage(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteOutboxMessagesOfUpdate = `-- name: DeleteOutboxMessagesOfUpdate :exec
+DELETE FROM outbox_messages WHERE update_id = $1
+`
+
+func (q *Queries) DeleteOutboxMessagesOfUpdate(ctx context.Context, updateID pgtype.Int8) error {
+	_, err := q.db.Exec(ctx, deleteOutboxMessagesOfUpdate, updateID)
+	return err
+}
+
 const nextOutboxMessage = `-- name: NextOutboxMessage :one
-SELECT id, chat_id, text, created_at, buttons, image_url FROM outbox_messages
+SELECT id, chat_id, text, created_at, buttons, image_url, update_id FROM outbox_messages
 WHERE chat_id = $1
 ORDER BY id
 LIMIT 1
@@ -61,6 +72,7 @@ func (q *Queries) NextOutboxMessage(ctx context.Context, chatID int64) (OutboxMe
 		&i.CreatedAt,
 		&i.Buttons,
 		&i.ImageUrl,
+		&i.UpdateID,
 	)
 	return i, err
 }

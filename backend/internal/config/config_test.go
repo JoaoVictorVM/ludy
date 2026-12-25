@@ -3,6 +3,7 @@ package config_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/config"
 )
@@ -31,6 +32,7 @@ func TestValidConfigurationIsLoaded(t *testing.T) {
 		AuthorizedTelegramID: 1001,
 		Timezone:             "America/Manaus",
 		DatabaseURL:          "postgres://ludy:abc123@postgres:5432/ludy?sslmode=disable",
+		PendingActionTTL:     24 * time.Hour,
 	}
 	if cfg != want {
 		t.Errorf("config = %+v, want %+v", cfg, want)
@@ -61,6 +63,18 @@ func TestMissingTimezoneDefaultsToSaoPaulo(t *testing.T) {
 	}
 }
 
+func TestPendingActionTTLIsAPositiveDuration(t *testing.T) {
+	cfg, err := load(map[string]string{"LUDY_PENDING_ACTION_TTL": " 90m "})
+	if err != nil || cfg.PendingActionTTL != 90*time.Minute {
+		t.Errorf("deadline = %v, %v, want 90 minutes", cfg.PendingActionTTL, err)
+	}
+	for _, value := range []string{"0h", "-1h", "24"} {
+		if _, err := load(map[string]string{"LUDY_PENDING_ACTION_TTL": value}); err == nil {
+			t.Errorf("deadline %q was accepted", value)
+		}
+	}
+}
+
 func TestMissingRequiredVariablesAreAllNamed(t *testing.T) {
 	required := []string{"TELEGRAM_BOT_TOKEN", "LUDY_AUTHORIZED_TELEGRAM_ID", "LUDY_DATABASE_URL"}
 	_, err := load(map[string]string{required[0]: "", required[1]: " ", required[2]: ""})
@@ -79,6 +93,7 @@ func TestInvalidValueIsRefusedWithoutBeingShown(t *testing.T) {
 	for _, tc := range []struct{ scenario, name, value string }{
 		{"account ID is not a number", "LUDY_AUTHORIZED_TELEGRAM_ID", "s3cret"},
 		{"time zone does not exist", "LUDY_TIMEZONE", "America/s3cret"},
+		{"deadline is not a duration", "LUDY_PENDING_ACTION_TTL", "s3cret"},
 		{"token without bot ID", "TELEGRAM_BOT_TOKEN", "s3cret"},
 		{"token that breaks the API URL", "TELEGRAM_BOT_TOKEN", "123456:s3cret%zz"},
 		{"not a database URL", "LUDY_DATABASE_URL", "s3cret"},

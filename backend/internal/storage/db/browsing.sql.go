@@ -143,6 +143,7 @@ const listLibraryGames = `-- name: ListLibraryGames :many
 SELECT g.id, g.source, g.igdb_id, g.title, g.description, g.cover_url, g.release_year, g.genres, g.themes, g.platforms, g.metadata_updated_at, g.created_at FROM games g
 JOIN library_entries l ON l.game_id = g.id
 WHERE l.user_id = $1 AND CASE $2::text
+    WHEN 'all' THEN true
     WHEN 'collection' THEN EXISTS (
         SELECT FROM game_accesses a WHERE a.library_entry_id = l.id AND a.type = 'owned' AND a.status = 'active')
     WHEN 'not_started' THEN EXISTS (
@@ -358,22 +359,27 @@ func (q *Queries) ListPurchaseWishes(ctx context.Context, libraryEntryID int64) 
 }
 
 const listRatings = `-- name: ListRatings :many
-SELECT rating::float8 FROM rating_history WHERE playthrough_id = $1 ORDER BY id
+SELECT id, rating::float8 FROM rating_history WHERE playthrough_id = $1 ORDER BY id
 `
 
-func (q *Queries) ListRatings(ctx context.Context, playthroughID int64) ([]float64, error) {
+type ListRatingsRow struct {
+	ID     int64
+	Rating float64
+}
+
+func (q *Queries) ListRatings(ctx context.Context, playthroughID int64) ([]ListRatingsRow, error) {
 	rows, err := q.db.Query(ctx, listRatings, playthroughID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []float64
+	var items []ListRatingsRow
 	for rows.Next() {
-		var rating float64
-		if err := rows.Scan(&rating); err != nil {
+		var i ListRatingsRow
+		if err := rows.Scan(&i.ID, &i.Rating); err != nil {
 			return nil, err
 		}
-		items = append(items, rating)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
