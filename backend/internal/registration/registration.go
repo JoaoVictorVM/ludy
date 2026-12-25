@@ -22,6 +22,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
+	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
 )
 
 // lifetime is how long the workflow waits for the next answer.
@@ -35,8 +36,6 @@ const (
 	maxResults = 8
 	// maxOptions bounds the games offered, those of the library included.
 	maxOptions = 12
-	// maxPlatforms bounds the platforms shown per game, for the same limit.
-	maxPlatforms = 4
 )
 
 // The steps of the workflow, each named after what it waits for. The
@@ -198,11 +197,11 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 		if len(done) == 0 {
 			return telegram.Message{Text: p.state.Game.Title + " já estava entre suas intenções de jogar. Nada mudou."}, w.finish(ctx, tx, in)
 		}
-		return telegram.Message{Text: summary(done)}, w.finish(ctx, tx, in)
+		return telegram.Message{Text: wording.Summary(done)}, w.finish(ctx, tx, in)
 
 	case p.step == stepEvent && questions[action] != nil:
 		p.state.Event = action
-		if _, ok := eventTexts[action]; ok {
+		if _, ok := didTexts[action]; ok {
 			return w.choosePlaythrough(ctx, tx, in, p)
 		}
 		return w.askNext(ctx, tx, in, p)
@@ -295,7 +294,7 @@ func (w *Workflow) askGame(ctx context.Context, tx pgx.Tx, p *progress, unavaila
 		}
 		for i, g := range p.state.Options {
 			fmt.Fprintf(&text, "%d. %s\n", i+1, describe(g))
-			rows = append(rows, []telegram.Button{p.button(fmt.Sprintf("%d. %s", i+1, name(g)), fmt.Sprintf("%s:%d", actionGame, i))})
+			rows = append(rows, []telegram.Button{p.button(fmt.Sprintf("%d. %s", i+1, wording.GameName(g)), fmt.Sprintf("%s:%d", actionGame, i))})
 		}
 	}
 	if unavailable {
@@ -391,71 +390,10 @@ func manualGame(title string) diary.Game {
 	return diary.Game{Game: catalog.Game{Title: title}}
 }
 
-// name returns the title and year of g.
-func name(g diary.Game) string {
-	if g.Year == 0 {
-		return g.Title
-	}
-	return fmt.Sprintf("%s (%d)", g.Title, g.Year)
-}
-
 // describe returns what tells g from games with the same title.
 func describe(g diary.Game) string {
-	parts := []string{name(g)}
-	if len(g.Platforms) > 0 {
-		shown := min(len(g.Platforms), maxPlatforms)
-		platforms := strings.Join(g.Platforms[:shown], ", ")
-		if rest := len(g.Platforms) - shown; rest > 0 {
-			platforms += fmt.Sprintf(" e mais %d", rest)
-		}
-		parts = append(parts, platforms)
-	}
-	if g.Manual() {
-		parts = append(parts, "registro manual")
-	}
 	if g.ID != 0 {
-		parts = append(parts, "já na sua biblioteca")
+		return wording.Game(g) + " - já na sua biblioteca"
 	}
-	return strings.Join(parts, " - ")
-}
-
-// summary tells the user what was saved, from the operations recorded.
-func summary(done []diary.Operation) string {
-	var text strings.Builder
-	text.WriteString("Salvo:")
-	for _, op := range done {
-		switch op.Kind {
-		case diary.ManualGameCreated:
-			text.WriteString("\n- " + op.GameTitle + ": registrado manualmente, só com o título")
-		case diary.LibraryEntryCreated:
-			text.WriteString("\n- " + op.GameTitle + ": adicionado à biblioteca")
-		case diary.PlayLaterCreated:
-			text.WriteString("\n- " + op.GameTitle + ": intenção de jogar")
-		case diary.PlayLaterResolved:
-			text.WriteString("\n- " + op.GameTitle + ": intenção de jogar resolvida")
-		case diary.AccessCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeAccess(op.Access))
-		case diary.WishCreated:
-			text.WriteString("\n- " + op.GameTitle + ": desejo de compra" + inParentheses(op.Wish.Platform, op.Wish.Store))
-		case diary.WishResolved:
-			text.WriteString("\n- " + op.GameTitle + ": desejo de compra resolvido" + inParentheses(op.Wish.Platform, op.Wish.Store))
-		case diary.PlaythroughEventCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeEvent(op.Event))
-		case diary.PlaySessionCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeTime(actionSession, op.Time))
-		case diary.PlaytimeTotalCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeTime(actionTotal, op.Time))
-		case diary.RatingCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeRating(op.Rating))
-		case diary.NoteCreated:
-			text.WriteString("\n- " + op.GameTitle + ": " + describeNote(op.Note))
-		case diary.PlaythroughCreated:
-			if op.Status == diary.StatusFinished { // else the event that began it tells
-				text.WriteString("\n- " + op.GameTitle + ": jogatina encerrada criada, com datas desconhecidas")
-			}
-		case diary.CatalogGameCreated:
-			// Caching the catalog's data is not something the user registered.
-		}
-	}
-	return text.String()
+	return wording.Game(g)
 }

@@ -1,7 +1,6 @@
 package registration
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,16 +23,4 @@ func parseDuration(typed string) (time.Duration, bool) {
 	minutes, _ := strconv.Atoi(parts[2])
 	d := time.Duration(hours*float64(time.Hour)).Round(time.Minute) + time.Duration(minutes)*time.Minute
 	return d, d > 0
-}
-
-// showDuration shows d, a whole number of minutes.
-func showDuration(d time.Duration) string {
-	hours, minutes := int(d.Hours()), int(d.Minutes())%60
-	switch {
-	case hours == 0:
-		return fmt.Sprintf("%dmin", minutes)
-	case minutes == 0:
-		return fmt.Sprintf("%dh", hours)
-	}
-	return fmt.Sprintf("%dh%02dmin", hours, minutes)
 }

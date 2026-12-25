@@ -11,31 +11,24 @@ import (
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
+	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
 )
 
-// eventTexts tells, of each action about a playthrough, what the user did, after
-// "você", and what was registered.
-var eventTexts = map[string]struct{ did, registered string }{
-	actionStarted:        {"começou", "jogatina começada"},
-	actionReplayed:       {"começou a rejogar", "rejogada começada"},
-	actionPaused:         {"pausou", "jogatina pausada"},
-	actionAbandoned:      {"abandonou", "jogatina abandonada"},
-	actionFinished:       {"encerrou", "jogatina encerrada"},
-	actionResumed:        {"retomou", "jogatina retomada"},
-	actionCompleted:      {"concluiu", "marco de conclusão"},
-	actionPlatinum:       {"platinou", "marco de platina"},
-	actionHundredPercent: {"fez 100%", "marco de 100%"},
-	actionSession:        {"jogou", "sessão"},
-	actionTotal:          {"chegou a esse total", "total declarado"},
-	actionRating:         {"deu a nota", "nota"},
-	actionNote:           {"anotou", "anotação"},
-}
-
-var statusTexts = map[diary.Status]string{
-	diary.StatusPlaying:   "em andamento",
-	diary.StatusPaused:    "pausada",
-	diary.StatusAbandoned: "abandonada",
-	diary.StatusFinished:  "encerrada",
+// didTexts tells, of each action about a playthrough, what the user did, after "você".
+var didTexts = map[string]string{
+	actionStarted:        "começou",
+	actionReplayed:       "começou a rejogar",
+	actionPaused:         "pausou",
+	actionAbandoned:      "abandonou",
+	actionFinished:       "encerrou",
+	actionResumed:        "retomou",
+	actionCompleted:      "concluiu",
+	actionPlatinum:       "platinou",
+	actionHundredPercent: "fez 100%",
+	actionSession:        "jogou",
+	actionTotal:          "chegou a esse total",
+	actionRating:         "deu a nota",
+	actionNote:           "anotou",
 }
 
 // answerOnlyGame answers that a note is about no playthrough.
@@ -70,9 +63,8 @@ func (w *Workflow) choosePlaythrough(ctx context.Context, tx pgx.Tx, in diary.In
 	text.WriteString("Qual jogatina?\n")
 	var rows [][]telegram.Button
 	for i, c := range candidates {
-		status := statusTexts[c.Status]
-		label := fmt.Sprintf("%d. %s%s %s", i+1, strings.ToUpper(status[:1]), status[1:], onDay(c.ChangedOn))
-		fmt.Fprintf(&text, "%s, começada %s\n", label, onDay(c.StartedOn))
+		label := fmt.Sprintf("%d. %s", i+1, wording.Playthrough(c))
+		fmt.Fprintf(&text, "%s, começada %s\n", label, wording.Day(c.StartedOn))
 		rows = append(rows, []telegram.Button{p.button(label, fmt.Sprintf("%s:%d", stepPlaythrough, c.ID))})
 	}
 	if note {
@@ -135,7 +127,7 @@ func (w *Workflow) askToCloseOpen(ctx context.Context, tx pgx.Tx, in diary.Inter
 	}
 	p.state.OpenPlaythrough = open.ID
 	return telegram.Message{
-		Text: p.state.Game.Title + " já tem uma jogatina aberta, " + statusTexts[open.Status] + ". Você quer encerrar ou abandonar essa antes?",
+		Text: p.state.Game.Title + " já tem uma jogatina aberta, " + wording.Status(open.Status) + ". Você quer encerrar ou abandonar essa antes?",
 		Buttons: p.buttons([]telegram.Button{
 			p.button("Encerrar", stepClose+":"+actionFinished), p.button("Abandonar", stepClose+":"+actionAbandoned),
 		}),
@@ -145,9 +137,9 @@ func (w *Workflow) askToCloseOpen(ctx context.Context, tx pgx.Tx, in diary.Inter
 // did tells, after "você", what the user did that the current question is about.
 func (p *progress) did() string {
 	if p.step == stepClosed || p.step == stepCloseReason {
-		return eventTexts[string(p.state.CloseWith)].did + " a jogatina que estava aberta"
+		return didTexts[string(p.state.CloseWith)] + " a jogatina que estava aberta"
 	}
-	return eventTexts[p.state.Event].did
+	return didTexts[p.state.Event]
 }
 
 // savePlayedTime registers the session or total told.
@@ -217,54 +209,5 @@ func refusal(title string, history diary.History) string {
 	case !ok:
 		return title + " não tem jogatina aberta. Nada mudou."
 	}
-	return "A jogatina de " + title + " já está " + statusTexts[open.Status] + ". Nada mudou."
-}
-
-// describeTime describes t, told with action.
-func describeTime(action string, t diary.PlayedTime) string {
-	return eventTexts[action].registered + " de " + showDuration(t.Duration) + inParentheses(onKnownDay(t.OccurredOn))
-}
-
-// describeNote tells what n is about. Its text may be too long to repeat.
-func describeNote(n diary.Note) string {
-	about := "o jogo"
-	if n.PlaythroughID != 0 {
-		about = "a jogatina"
-	}
-	return eventTexts[actionNote].registered + " sobre " + about
-}
-
-// describePlaytime ends a summary with how long the playthrough was played, when
-// something is known.
-func describePlaytime(t diary.Playtime) string {
-	switch {
-	case t.Duration == 0:
-		return ""
-	case t.Partial:
-		return "\n\nTempo da jogatina: pelo menos " + showDuration(t.Duration) + " (parcial, sem total declarado)"
-	}
-	return "\n\nTempo da jogatina: " + showDuration(t.Duration)
-}
-
-func describeEvent(e diary.Event) string {
-	var reason string
-	if e.Reason != "" {
-		reason = "motivo: " + e.Reason
-	}
-	return eventTexts[string(e.Kind)].registered + inParentheses(onKnownDay(e.OccurredOn), reason)
-}
-
-// onKnownDay is onDay, or nothing when the day is unknown.
-func onKnownDay(day time.Time) string {
-	if day.IsZero() {
-		return ""
-	}
-	return onDay(day)
-}
-
-func onDay(day time.Time) string {
-	if day.IsZero() {
-		return "em data desconhecida"
-	}
-	return "em " + day.Format(shownDate)
+	return "A jogatina de " + title + " já está " + wording.Status(open.Status) + ". Nada mudou."
 }
