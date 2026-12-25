@@ -41,7 +41,7 @@ SELECT * FROM play_later_entries WHERE library_entry_id = @library_entry_id ORDE
 SELECT * FROM playthrough_events WHERE playthrough_id = @playthrough_id ORDER BY id;
 
 -- name: ListRatings :many
-SELECT rating::float8 FROM rating_history WHERE playthrough_id = @playthrough_id ORDER BY id;
+SELECT id, rating::float8 FROM rating_history WHERE playthrough_id = @playthrough_id ORDER BY id;
 
 -- name: ListNotes :many
 SELECT * FROM notes WHERE library_entry_id = @library_entry_id ORDER BY id;

@@ -38,6 +38,8 @@ var ErrNotInLibrary = errors.New("the game is not in the library")
 // in the order they were made.
 type GameDetails struct {
 	Game
+	// EntryID is the ID of its library entry.
+	EntryID      int64
 	Description  string
 	Genres       []string
 	Accesses     []AccessRecord
@@ -82,17 +84,36 @@ type PlayLaterRecord struct {
 // PlaythroughRecord is a playthrough with its history.
 type PlaythroughRecord struct {
 	Playthrough
-	Events []Event
+	Events []EventRecord
 	// Totals and Sessions are the time told, from which Playtime comes.
-	Totals   []PlayedTime
-	Sessions []PlayedTime
+	Totals   []PlayedTimeRecord
+	Sessions []PlayedTimeRecord
 	Playtime Playtime
 	// Ratings are all it was given. The last is the current one.
-	Ratings []float64
+	Ratings []RatingRecord
+}
+
+// EventRecord is something that happened in a playthrough.
+type EventRecord struct {
+	ID int64
+	Event
+}
+
+// PlayedTimeRecord is a session or a declared total.
+type PlayedTimeRecord struct {
+	ID int64
+	PlayedTime
+}
+
+// RatingRecord is a rating given to a playthrough.
+type RatingRecord struct {
+	ID    int64
+	Value float64
 }
 
 // NoteRecord is a note and the user's day it was written.
 type NoteRecord struct {
+	ID int64
 	Note
 	WrittenOn time.Time
 }
@@ -138,7 +159,7 @@ func (d *Diary) Details(ctx context.Context, tx pgx.Tx, in Interaction, gameID i
 	if err != nil {
 		return GameDetails{}, fmt.Errorf("get game: %w", err)
 	}
-	details := GameDetails{Description: row.Description.String}
+	details := GameDetails{EntryID: entryID, Description: row.Description.String}
 	if details.Game, err = storedGame(row); err != nil {
 		return GameDetails{}, err
 	}
@@ -178,7 +199,7 @@ func (d *Diary) Details(ctx context.Context, tx pgx.Tx, in Interaction, gameID i
 	}
 	for _, n := range notes {
 		details.Notes = append(details.Notes, NoteRecord{
-			Note: Note{PlaythroughID: n.PlaythroughID.Int64, Text: n.Text}, WrittenOn: in.Day(n.RecordedAt.Time),
+			ID: n.ID, Note: Note{PlaythroughID: n.PlaythroughID.Int64, Text: n.Text}, WrittenOn: in.Day(n.RecordedAt.Time),
 		})
 	}
 	return details, nil
@@ -198,27 +219,31 @@ func (d *Diary) playthroughRecords(ctx context.Context, tx pgx.Tx, in Interactio
 			return nil, fmt.Errorf("list playthrough events: %w", err)
 		}
 		for _, e := range events {
-			r.Events = append(r.Events, Event{Kind: EventKind(e.Kind), OccurredOn: e.OccurredOn.Time, Reason: e.Reason.String})
+			r.Events = append(r.Events, EventRecord{ID: e.ID, Event: Event{Kind: EventKind(e.Kind), OccurredOn: e.OccurredOn.Time, Reason: e.Reason.String}})
 		}
 		totals, err := q.ListPlaytimeTotals(ctx, p.ID)
 		if err != nil {
 			return nil, fmt.Errorf("list totals: %w", err)
 		}
 		for _, t := range totals {
-			r.Totals = append(r.Totals, PlayedTime{Duration: time.Duration(t.DurationSeconds) * time.Second, OccurredOn: t.OccurredOn.Time})
+			r.Totals = append(r.Totals, PlayedTimeRecord{ID: t.ID, PlayedTime: PlayedTime{Duration: time.Duration(t.DurationSeconds) * time.Second, OccurredOn: t.OccurredOn.Time}})
 		}
 		sessions, err := q.ListPlaySessions(ctx, p.ID)
 		if err != nil {
 			return nil, fmt.Errorf("list sessions: %w", err)
 		}
 		for _, s := range sessions {
-			r.Sessions = append(r.Sessions, PlayedTime{Duration: time.Duration(s.DurationSeconds) * time.Second, OccurredOn: s.OccurredOn.Time})
+			r.Sessions = append(r.Sessions, PlayedTimeRecord{ID: s.ID, PlayedTime: PlayedTime{Duration: time.Duration(s.DurationSeconds) * time.Second, OccurredOn: s.OccurredOn.Time}})
 		}
 		if r.Playtime, err = d.Playtime(ctx, tx, in, p.ID); err != nil {
 			return nil, err
 		}
-		if r.Ratings, err = q.ListRatings(ctx, p.ID); err != nil {
+		ratings, err := q.ListRatings(ctx, p.ID)
+		if err != nil {
 			return nil, fmt.Errorf("list ratings: %w", err)
+		}
+		for _, rating := range ratings {
+			r.Ratings = append(r.Ratings, RatingRecord{ID: rating.ID, Value: rating.Rating})
 		}
 		records[i] = r
 	}

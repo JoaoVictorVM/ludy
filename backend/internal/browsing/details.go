@@ -28,22 +28,17 @@ func describe(g diary.GameDetails) string {
 	for _, a := range g.Accesses {
 		line := wording.Access(a.Access)
 		if !a.Active {
-			line += ", encerrado " + wording.Day(a.EndedOn)
+			line += ", " + wording.AccessStatus(a)
 		}
 		accesses = append(accesses, line)
 	}
 	add("Acessos:", accesses)
 	for _, w := range g.Wishes {
-		status := map[diary.RecordStatus]string{
-			diary.RecordActive: "ativo", diary.RecordResolved: "resolvido", diary.RecordCanceled: "cancelado",
-		}[w.Status]
-		wishes = append(wishes, status+wording.WishDetails(w.Wish))
+		wishes = append(wishes, wording.WishStatus(w.Status)+wording.WishDetails(w.Wish))
 	}
 	add("Desejos de compra:", wishes)
 	for _, p := range g.PlayLater {
-		intentions = append(intentions, map[diary.RecordStatus]string{
-			diary.RecordActive: "ativa", diary.RecordResolved: "resolvida", diary.RecordCanceled: "cancelada",
-		}[p.Status])
+		intentions = append(intentions, wording.PlayLaterStatus(p.Status))
 	}
 	add("Intenções de jogar:", intentions)
 
@@ -71,23 +66,23 @@ func describe(g diary.GameDetails) string {
 func describePlaythrough(p diary.PlaythroughRecord) []string {
 	var lines []string
 	for _, e := range p.Events {
-		lines = append(lines, wording.Event(e))
+		lines = append(lines, wording.Event(e.Event))
 	}
 	for _, t := range p.Totals {
-		lines = append(lines, wording.Total(t))
+		lines = append(lines, wording.Total(t.PlayedTime))
 	}
 	for _, t := range p.Sessions {
-		lines = append(lines, wording.Session(t))
+		lines = append(lines, wording.Session(t.PlayedTime))
 	}
 	if p.Playtime.Duration > 0 {
 		lines = append(lines, "tempo: "+wording.Playtime(p.Playtime))
 	}
 	if last := len(p.Ratings) - 1; last >= 0 {
-		line := "nota: " + wording.Rating(p.Ratings[last])
+		line := "nota: " + wording.Rating(p.Ratings[last].Value)
 		if last > 0 {
 			var earlier []string
 			for _, r := range p.Ratings[:last] {
-				earlier = append(earlier, wording.Rating(r))
+				earlier = append(earlier, wording.Rating(r.Value))
 			}
 			line += " (antes: " + strings.Join(earlier, "; ") + ")"
 		}

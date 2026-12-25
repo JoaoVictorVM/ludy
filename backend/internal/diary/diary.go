@@ -47,7 +47,8 @@ func (g Game) Manual() bool { return g.IGDBID == 0 }
 // Kind is what an operation did.
 type Kind string
 
-// The kinds of operation. Each names the table of the operation's target.
+// The kinds of operation. Each names the table of the operation's target. Those
+// that delete a record are named after its RecordKind.
 const (
 	ManualGameCreated       Kind = "manual_game_created"       // games
 	CatalogGameCreated      Kind = "catalog_game_created"      // games
