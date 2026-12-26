@@ -1,6 +1,6 @@
 // Package app wires the bot together: it prepares the authorized user, feeds
 // Telegram updates to the conversation handler and works the jobs that send
-// replies, expire pending actions and refresh what is stored about games.
+// replies, expire pending actions and reversals and refresh what is stored about games.
 package app
 
 import (
@@ -36,6 +36,8 @@ type Config struct {
 	Timezone string
 	// PendingActionTTL is how long the user has to approve a pending action.
 	PendingActionTTL time.Duration
+	// ReversalTTL is how long the user can undo what an interaction saved.
+	ReversalTTL time.Duration
 	// ManualJobs leaves jobs for tests to work, through apptest, instead of
 	// working them in the background.
 	ManualJobs bool
@@ -103,7 +105,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	d := diary.New(a.catalog, a.clock)
 	registrar := registration.New(a.catalog, d, a.clock)
-	actions := pending.New(d, a.jobs, a.clock, a.cfg.PendingActionTTL)
+	actions := pending.New(d, a.jobs, a.clock, a.cfg.PendingActionTTL, a.cfg.ReversalTTL)
 	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, browsing.New(d), actions, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }
