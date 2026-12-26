@@ -10,9 +10,14 @@ import (
 )
 
 const listOperations = `-- name: ListOperations :many
-SELECT kind, target_id, data FROM operations
-WHERE user_id = $1 AND update_id = $2
-ORDER BY id
+SELECT o.kind, o.target_id, o.data, EXISTS (
+    SELECT FROM operations later
+    WHERE later.user_id = o.user_id AND later.target_id = o.target_id AND later.id > o.id AND later.update_id <> o.update_id
+      AND regexp_replace(later.kind, '_[a-z]+$', '') = regexp_replace(o.kind, '_[a-z]+$', '')
+) AS changed_since
+FROM operations o
+WHERE o.user_id = $1 AND o.update_id = $2
+ORDER BY o.id
 `
 
 type ListOperationsParams struct {
@@ -21,12 +26,14 @@ type ListOperationsParams struct {
 }
 
 type ListOperationsRow struct {
-	Kind     string
-	TargetID int64
-	Data     []byte
+	Kind         string
+	TargetID     int64
+	Data         []byte
+	ChangedSince bool
 }
 
-// What the interaction with the given update changed.
+// What the interaction with the given update changed, and whether another one
+// changed the same record after it. Kinds are the record's and what was done to it.
 func (q *Queries) ListOperations(ctx context.Context, arg ListOperationsParams) ([]ListOperationsRow, error) {
 	rows, err := q.db.Query(ctx, listOperations, arg.UserID, arg.UpdateID)
 	if err != nil {
@@ -36,7 +43,12 @@ func (q *Queries) ListOperations(ctx context.Context, arg ListOperationsParams) 
 	var items []ListOperationsRow
 	for rows.Next() {
 		var i ListOperationsRow
-		if err := rows.Scan(&i.Kind, &i.TargetID, &i.Data); err != nil {
+		if err := rows.Scan(
+			&i.Kind,
+			&i.TargetID,
+			&i.Data,
+			&i.ChangedSince,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

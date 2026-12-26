@@ -332,6 +332,61 @@ func TestUndoingTwiceHasNoFurtherEffect(t *testing.T) {
 	wantRows(t, bot, wishStates, "resolved")
 }
 
+func TestUndoingAgainAfterAnApprovalHasNoFurtherEffect(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	bot.Catalog.Add(hades)
+	answered(t, bot, id, "Hades", "Quero jogar")
+	answered(t, bot, id, "Hades", "Comecei", "Hoje")
+	started := last(bot)
+	answered(t, bot, id, "Hades", "Joguei", "2h", "Hoje")
+	tap(t, bot, id(), undo(t, bot, id, started), "Aprovar exclusão")
+	answered(t, bot, id, "Hades", "Comecei", "Hoje") // resolves the intention again
+
+	wantText(t, undo(t, bot, id, started), "Não há mais nada para desfazer")
+
+	wantRows(t, bot, laterStates, "resolved")
+	wantRows(t, bot, storedPlaythroughs, "Hades|playing")
+}
+
+func TestUndoingCannotOpenASecondPlaythrough(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	bot.Catalog.Add(hades)
+	playthroughToday(t, bot, 1000, "Comecei")
+	first := playthroughToday(t, bot, 1010, "Encerrei")
+	playthroughToday(t, bot, 1020, "Rejoguei")
+	second := playthroughToday(t, bot, 1030, "Encerrei")
+	undo(t, bot, id, first)
+	wantRows(t, bot, storedPlaythroughs, "Hades|playing", "Hades|finished")
+
+	wantText(t, undo(t, bot, id, second), "outra jogatina aberta", "Nada mudou")
+	wantRows(t, bot, storedPlaythroughs, "Hades|playing", "Hades|finished")
+
+	// The button still works once the other is closed.
+	playthroughToday(t, bot, 1040, "Encerrei")
+	wantText(t, undo(t, bot, id, second), "Desfeito")
+	wantRows(t, bot, storedPlaythroughs, "Hades|finished", "Hades|playing")
+}
+
+func TestApprovingWhenOnlyTheEarlierStateIsLeftToRestore(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	bot.Catalog.Add(hades)
+	answered(t, bot, id, "Hades", "Quero comprar", "Salvar assim")
+	answered(t, bot, id, "Hades", "Comprei", "Salvar assim")
+	bought := last(bot)
+	tap(t, bot, id(), openGame(t, bot, id, "Coleção", "1. Hades (2020)"), "Encerrar acesso próprio")
+	preview := undo(t, bot, id, bought)
+	access := chooseToDelete(t, bot, id, "Hades (2020)", "acesso próprio, encerrado em 14/12/2026")
+	tap(t, bot, id(), access, "Aprovar exclusão")
+
+	wantText(t, tap(t, bot, id(), preview, "Aprovar exclusão"), "não existe mais")
+	wantRows(t, bot, wishStates, "resolved")
+	undo(t, bot, id, bought)
+	wantRows(t, bot, wishStates, "active")
+}
+
 func TestReversalExpires(t *testing.T) {
 	bot := apptest.Start(t)
 	id := updateIDs()

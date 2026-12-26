@@ -237,8 +237,12 @@ func (a *Actions) decide(ctx context.Context, tx pgx.Tx, in diary.Interaction, i
 		return telegram.Message{Text: "Exclusão cancelada. Nada foi excluído."}, finish(ctx, tx, id, statusCanceled)
 	}
 	plan, err := a.plan(ctx, tx, in, args)
-	if errors.Is(err, diary.ErrNoRecord) {
+	// A reversal may have only states left to restore, which is not a deletion.
+	if errors.Is(err, diary.ErrNoRecord) || err == nil && len(plan.Records) == 0 {
 		return noRecord(), finish(ctx, tx, id, statusReplaced)
+	}
+	if errors.Is(err, diary.ErrOpenPlaythrough) {
+		return otherOpen(), finish(ctx, tx, id, statusReplaced)
 	}
 	if err != nil {
 		return telegram.Message{}, err

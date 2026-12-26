@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,8 @@ import (
 // PlanReversal returns what undoing the interaction with the given update does,
 // without changing anything: it removes what the interaction created, with all
 // that depends on it, and takes what it changed back to how it was. It fails with
-// ErrNoRecord when there is nothing left to undo.
+// ErrNoRecord when there is nothing left to undo and with ErrOpenPlaythrough when
+// it would open a playthrough again while another is open.
 func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, updateID int64) (Deletion, error) {
 	operations, err := db.New(tx).ListOperations(ctx, db.ListOperationsParams{UserID: in.UserID, UpdateID: updateID})
 	if err != nil {
@@ -43,45 +45,26 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 	}
 	done := map[change]bool{}
 	for _, op := range operations {
+		// What was changed again since is not in the state this one left.
+		if op.ChangedSince && !strings.HasSuffix(op.Kind, "_created") {
+			continue
+		}
 		done[change{Kind(op.Kind), op.TargetID}] = true
 	}
 	created := func(r Record) bool { return done[change{r.Kind.created(), r.ID}] }
 
 	records := g.Records()
-	whole := map[int64]bool{}  // the playthroughs to remove
-	since := map[int64]int64{} // of the others, the first change of state to undo
-	for _, r := range records {
-		switch {
-		case !created(r):
-		case r.Kind == RecordPlaythrough:
-			whole[r.ID] = true
-		case r.changesState() && !whole[r.PlaythroughID] && since[r.PlaythroughID] == 0:
-			since[r.PlaythroughID] = r.ID
-		}
-	}
-	// One that would be open again takes back what opened another one after it.
-	for _, p := range g.Playthroughs {
-		if since[p.ID] == 0 || !p.before(since[p.ID]).Open() {
-			continue
-		}
-		for _, r := range records {
-			switch {
-			case r.PlaythroughID == p.ID || !r.changesState() || r.ID < since[p.ID]:
-			case whole[r.PlaythroughID] || since[r.PlaythroughID] != 0:
-			case !slices.ContainsFunc(g.Playthroughs, func(q PlaythroughRecord) bool { return q.ID == r.PlaythroughID && q.Open() }):
-			case r.Event.Kind == Started || r.Event.Kind == Replayed:
-				whole[r.PlaythroughID] = true
-			default:
-				since[r.PlaythroughID] = r.ID
-			}
-		}
+	addedGame := created(records[0]) // the library entry, which all the others depend on
+	whole, since, err := g.undoPlaythroughs(records, created)
+	if err != nil {
+		return Deletion{}, err
 	}
 
 	plan := Deletion{Game: g.Game}
 	var kept []Record
 	for _, r := range records {
 		first := since[r.PlaythroughID]
-		if created(records[0]) || created(r) || whole[r.PlaythroughID] || r.changesState() && first != 0 && r.ID >= first {
+		if addedGame || created(r) || whole[r.PlaythroughID] || r.changesState() && first != 0 && r.ID >= first {
 			plan.Records = append(plan.Records, r)
 			plan.Dependents = plan.Dependents || !created(r) || r.settled()
 		} else {
@@ -124,6 +107,61 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 		return Deletion{}, ErrNoRecord
 	}
 	return plan, nil
+}
+
+// undoPlaythroughs returns what undoing the created records does to the
+// playthroughs: the IDs of those to remove whole and, of the others, the ID of the
+// first event to remove, which goes with every later change of state.
+func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) bool) (whole map[int64]bool, since map[int64]int64, err error) {
+	whole, since = map[int64]bool{}, map[int64]int64{}
+	for _, r := range records {
+		if !created(r) {
+			continue
+		}
+		if r.Kind == RecordPlaythrough {
+			whole[r.ID] = true
+		} else if r.changesState() && !whole[r.PlaythroughID] && since[r.PlaythroughID] == 0 {
+			since[r.PlaythroughID] = r.ID
+		}
+	}
+
+	// One that opens again takes back what opened another one after it closed.
+	for _, p := range g.Playthroughs {
+		first := since[p.ID]
+		if first == 0 || !p.before(first).Open() {
+			continue
+		}
+		for _, q := range g.Playthroughs {
+			if q.ID == p.ID || !q.Open() || whole[q.ID] || since[q.ID] != 0 {
+				continue
+			}
+			i := slices.IndexFunc(q.Events, func(e EventRecord) bool { return e.ID > first && !e.Kind.Milestone() })
+			if i < 0 {
+				continue
+			}
+			if e := q.Events[i]; e.Kind == Started || e.Kind == Replayed {
+				whole[q.ID] = true
+			} else {
+				since[q.ID] = e.ID
+			}
+		}
+	}
+
+	// Another may still be open, such as one that an earlier reversal opened again.
+	open := 0
+	for _, p := range g.Playthroughs {
+		after := p.Playthrough
+		if since[p.ID] != 0 {
+			after = p.before(since[p.ID])
+		}
+		if !whole[p.ID] && after.Open() {
+			open++
+		}
+	}
+	if open > 1 {
+		return nil, nil, ErrOpenPlaythrough
+	}
+	return whole, since, nil
 }
 
 // changesState reports whether r is an event that changed the state of its playthrough.

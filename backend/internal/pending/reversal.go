@@ -32,7 +32,11 @@ func (a *Actions) OfferReversal(ctx context.Context, tx pgx.Tx, in diary.Interac
 	return m, nil
 }
 
-// undo runs the reversal with the given ID, if it still can. When something
+func otherOpen() telegram.Message {
+	return telegram.Message{Text: "O jogo já tem outra jogatina aberta, e desfazer isso abriria mais uma. Encerre ou abandone essa antes. Nada mudou."}
+}
+
+// undo run the reversal with the given ID, if it still can. When something
 // depends on what it removes, it prepares a deletion instead and stays available.
 func (a *Actions) undo(ctx context.Context, tx pgx.Tx, in diary.Interaction, id int64) (telegram.Message, error) {
 	args, _, refusal, err := a.open(ctx, tx, in, id, operationReversal)
@@ -42,6 +46,9 @@ func (a *Actions) undo(ctx context.Context, tx pgx.Tx, in diary.Interaction, id 
 	plan, err := a.plan(ctx, tx, in, args)
 	if errors.Is(err, diary.ErrNoRecord) {
 		return telegram.Message{Text: "Não há mais nada para desfazer. Nada mudou."}, finish(ctx, tx, id, statusConsumed)
+	}
+	if errors.Is(err, diary.ErrOpenPlaythrough) {
+		return otherOpen(), nil // the button works again once that one is closed
 	}
 	if err != nil {
 		return telegram.Message{}, err
