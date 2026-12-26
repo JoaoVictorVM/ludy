@@ -52,18 +52,18 @@ SELECT * FROM notes WHERE library_entry_id = @library_entry_id ORDER BY id;
 UPDATE game_accesses a SET status = 'ended', ended_on = @ended_on::date
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE a.id = @id AND a.status = 'active' AND l.id = a.library_entry_id AND l.user_id = @user_id
-RETURNING sqlc.embed(a), g.title;
+RETURNING sqlc.embed(a), g.id AS game_id, g.title;
 
 -- name: CancelPurchaseWish :one
 -- Returns no row when the user has no such wish active.
 UPDATE purchase_wishes w SET status = 'canceled'
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE w.id = @id AND w.status = 'active' AND l.id = w.library_entry_id AND l.user_id = @user_id
-RETURNING sqlc.embed(w), g.title;
+RETURNING sqlc.embed(w), g.id AS game_id, g.title;
 
 -- name: CancelPlayLaterEntry :one
 -- Returns no row when the user has no such entry active.
 UPDATE play_later_entries e SET status = 'canceled'
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE e.id = @id AND e.status = 'active' AND l.id = e.library_entry_id AND l.user_id = @user_id
-RETURNING g.title;
+RETURNING g.id AS game_id, g.title;

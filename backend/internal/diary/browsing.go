@@ -257,7 +257,7 @@ func (d *Diary) playthroughRecords(ctx context.Context, tx pgx.Tx, in Interactio
 func (d *Diary) EndAccess(ctx context.Context, tx pgx.Tx, in Interaction, id int64) ([]Operation, error) {
 	r := d.recorder(tx, in)
 	row, err := r.q.EndGameAccess(ctx, db.EndGameAccessParams{ID: id, UserID: in.UserID, EndedOn: optionalDate(in.Day(r.now.Time))})
-	return r.recordChange(ctx, row.Title, Operation{Kind: AccessEnded, TargetID: id, Access: storedAccess(row.GameAccess)}, err)
+	return r.recordChange(ctx, row.GameID, row.Title, Operation{Kind: AccessEnded, TargetID: id, Access: storedAccess(row.GameAccess)}, err)
 }
 
 // CancelWish cancels the wish with the given ID, keeping its record. It changes
@@ -265,27 +265,27 @@ func (d *Diary) EndAccess(ctx context.Context, tx pgx.Tx, in Interaction, id int
 func (d *Diary) CancelWish(ctx context.Context, tx pgx.Tx, in Interaction, id int64) ([]Operation, error) {
 	r := d.recorder(tx, in)
 	row, err := r.q.CancelPurchaseWish(ctx, db.CancelPurchaseWishParams{ID: id, UserID: in.UserID})
-	return r.recordChange(ctx, row.Title, Operation{Kind: WishCanceled, TargetID: id, Wish: storedWish(row.PurchaseWish)}, err)
+	return r.recordChange(ctx, row.GameID, row.Title, Operation{Kind: WishCanceled, TargetID: id, Wish: storedWish(row.PurchaseWish)}, err)
 }
 
 // CancelPlayLater cancels the intention with the given ID, keeping its record. It
 // changes nothing when the user has no such intention active.
 func (d *Diary) CancelPlayLater(ctx context.Context, tx pgx.Tx, in Interaction, id int64) ([]Operation, error) {
 	r := d.recorder(tx, in)
-	title, err := r.q.CancelPlayLaterEntry(ctx, db.CancelPlayLaterEntryParams{ID: id, UserID: in.UserID})
-	return r.recordChange(ctx, title, Operation{Kind: PlayLaterCanceled, TargetID: id}, err)
+	row, err := r.q.CancelPlayLaterEntry(ctx, db.CancelPlayLaterEntryParams{ID: id, UserID: in.UserID})
+	return r.recordChange(ctx, row.GameID, row.Title, Operation{Kind: PlayLaterCanceled, TargetID: id}, err)
 }
 
-// recordChange records op, about the game with the given title, unless err tells
-// that it changed no row or failed.
-func (r *recorder) recordChange(ctx context.Context, title string, op Operation, err error) ([]Operation, error) {
+// recordChange records op, about the game with the given ID and title, unless err
+// tells that it changed no row or failed.
+func (r *recorder) recordChange(ctx context.Context, gameID int64, title string, op Operation, err error) ([]Operation, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op.Kind, err)
 	}
-	r.title = title
+	r.gameID, r.title = gameID, title
 	if err := r.record(ctx, op); err != nil {
 		return nil, err
 	}

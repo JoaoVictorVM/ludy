@@ -15,7 +15,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram/telegramtest"
 )
 
-const pendingActions = "SELECT status FROM pending_actions ORDER BY id"
+const pendingActions = "SELECT status FROM pending_actions WHERE operation = 'deletion' ORDER BY id"
 
 func TestEachKindOfRecordCanBeDeleted(t *testing.T) {
 	for _, tc := range []struct {
@@ -161,8 +161,11 @@ func TestCancelingADeletionChangesNothing(t *testing.T) {
 	wantRows(t, bot, pendingActions, "canceled")
 }
 
+// undoLater keeps the buttons to undo past the deadline of the deletions.
+func undoLater(c *app.Config) { c.ReversalTTL = 48 * time.Hour }
+
 func TestPendingActionExpires(t *testing.T) {
-	bot := apptest.Start(t)
+	bot := apptest.Start(t, undoLater)
 	id := updateIDs()
 	fullDiary(t, bot, id)
 	before := total(t, bot)
@@ -205,7 +208,7 @@ func TestApprovalAfterTheDeadlineDoesNothingEvenBeforeTheJobRuns(t *testing.T) {
 }
 
 func TestFailedEditOfAnExpiredActionIsTriedAgain(t *testing.T) {
-	bot := apptest.Start(t)
+	bot := apptest.Start(t, undoLater)
 	id := updateIDs()
 	register(t, bot, 1000, "Hades")
 	preview := chooseToDelete(t, bot, id, "Hades", "entrada da biblioteca")

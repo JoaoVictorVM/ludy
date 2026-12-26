@@ -67,6 +67,7 @@ func run(log *slog.Logger) error {
 		AuthorizedTelegramID: cfg.AuthorizedTelegramID,
 		Timezone:             cfg.Timezone,
 		PendingActionTTL:     cfg.PendingActionTTL,
+		ReversalTTL:          cfg.ReversalTTL,
 	}, pool, transport, games, clock.Real{}, log)
 	if err != nil {
 		return err

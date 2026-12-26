@@ -35,6 +35,13 @@ const (
 // deleted returns the kind of the operation that deletes a record of kind k.
 func (k RecordKind) deleted() Kind { return Kind(k + "_deleted") }
 
+// created returns the kind of the operation that creates a record of kind k.
+func (k RecordKind) created() Kind { return Kind(k + "_created") }
+
+// restored returns the kind of the operation that takes a record of kind k back
+// to an earlier state.
+func (k RecordKind) restored() Kind { return Kind(k + "_restored") }
+
 // Record is one record about a game of the library. Of the fields after
 // PlaythroughNumber, only the one its kind names is set.
 type Record struct {
@@ -116,16 +123,23 @@ type Target struct {
 
 func (t Target) is(r Record) bool { return r.Kind == t.Kind && r.ID == t.ID }
 
-// Deletion is what deleting a record removes.
+// Deletion is what deleting a record, or undoing an interaction, does.
 type Deletion struct {
 	Game Game
-	// Records are all those removed, first the one to delete.
+	// Records are all those removed, first the one to delete or those that the
+	// interaction created.
 	Records []Record
+	// Restored are those that go back to an earlier state, already in it. Only
+	// undoing an interaction has them.
+	Restored []Record
+	// Dependents reports whether undoing the interaction also removes what came
+	// after it, which the user has to approve.
+	Dependents bool
 }
 
-// Fingerprint changes whenever something about the records to remove does.
+// Fingerprint changes whenever something about the records to remove or restore does.
 func (d Deletion) Fingerprint() (string, error) {
-	data, err := json.Marshal(d.Records)
+	data, err := json.Marshal(slices.Concat(d.Records, d.Restored))
 	if err != nil {
 		return "", fmt.Errorf("encode records: %w", err)
 	}
@@ -180,11 +194,12 @@ var deletions = []struct {
 	{RecordManualGame, (*db.Queries).DeleteManualGame},
 }
 
-// Delete removes for good what plan, obtained in the same transaction, tells. The
-// user must have approved it.
+// Delete removes for good what plan, obtained in the same transaction, tells, and
+// restores the rest. The user must have approved it, unless it only undoes an
+// interaction that nothing depends on.
 func (d *Diary) Delete(ctx context.Context, tx pgx.Tx, in Interaction, plan Deletion) error {
 	r := d.recorder(tx, in)
-	r.title = plan.Game.Title
+	r.gameID, r.title = plan.Game.ID, plan.Game.Title
 	for _, step := range deletions {
 		for _, record := range plan.Records {
 			if record.Kind != step.kind {
@@ -196,6 +211,14 @@ func (d *Diary) Delete(ctx context.Context, tx pgx.Tx, in Interaction, plan Dele
 			if err := r.record(ctx, Operation{Kind: record.Kind.deleted(), TargetID: record.ID}); err != nil {
 				return err
 			}
+		}
+	}
+	for _, record := range plan.Restored {
+		if err := restore(ctx, r.q, record); err != nil {
+			return fmt.Errorf("restore %s %d: %w", record.Kind, record.ID, err)
+		}
+		if err := r.record(ctx, Operation{Kind: record.Kind.restored(), TargetID: record.ID}); err != nil {
+			return err
 		}
 	}
 	return nil

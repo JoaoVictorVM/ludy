@@ -105,7 +105,7 @@ Uma operação preparada que só executa após aprovação explícita do usuári
 _Avoid_: Confirmação (quando se trata de esclarecimento)
 
 **Reversão**:
-Desfazer o registro criado pela interação mais recente enquanto nada depende dele; não é uma exclusão e não exige aprovação.
+Desfazer o que uma interação registrou, restaurando o estado anterior, enquanto nada depende disso e dentro do prazo; não é uma exclusão e não exige aprovação.
 _Avoid_: Desfazer (quando o alvo já tem dependências: aí é exclusão)
 
 **Exclusão**:

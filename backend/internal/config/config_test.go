@@ -33,6 +33,7 @@ func TestValidConfigurationIsLoaded(t *testing.T) {
 		Timezone:             "America/Manaus",
 		DatabaseURL:          "postgres://ludy:abc123@postgres:5432/ludy?sslmode=disable",
 		PendingActionTTL:     24 * time.Hour,
+		ReversalTTL:          24 * time.Hour,
 	}
 	if cfg != want {
 		t.Errorf("config = %+v, want %+v", cfg, want)
@@ -63,14 +64,16 @@ func TestMissingTimezoneDefaultsToSaoPaulo(t *testing.T) {
 	}
 }
 
-func TestPendingActionTTLIsAPositiveDuration(t *testing.T) {
-	cfg, err := load(map[string]string{"LUDY_PENDING_ACTION_TTL": " 90m "})
-	if err != nil || cfg.PendingActionTTL != 90*time.Minute {
-		t.Errorf("deadline = %v, %v, want 90 minutes", cfg.PendingActionTTL, err)
+func TestDeadlinesArePositiveDurations(t *testing.T) {
+	cfg, err := load(map[string]string{"LUDY_PENDING_ACTION_TTL": " 90m ", "LUDY_REVERSAL_TTL": "2h"})
+	if err != nil || cfg.PendingActionTTL != 90*time.Minute || cfg.ReversalTTL != 2*time.Hour {
+		t.Errorf("deadlines = %v and %v, %v, want 90 minutes and 2 hours", cfg.PendingActionTTL, cfg.ReversalTTL, err)
 	}
-	for _, value := range []string{"0h", "-1h", "24"} {
-		if _, err := load(map[string]string{"LUDY_PENDING_ACTION_TTL": value}); err == nil {
-			t.Errorf("deadline %q was accepted", value)
+	for _, name := range []string{"LUDY_PENDING_ACTION_TTL", "LUDY_REVERSAL_TTL"} {
+		for _, value := range []string{"0h", "-1h", "24"} {
+			if _, err := load(map[string]string{name: value}); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s = %q: error %v, want one naming it", name, value, err)
+			}
 		}
 	}
 }

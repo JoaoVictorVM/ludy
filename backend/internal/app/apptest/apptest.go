@@ -91,7 +91,7 @@ func Start(t *testing.T, opts ...Option) *Bot {
 // a restart with different configuration.
 func StartWithPool(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Bot {
 	t.Helper()
-	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo", PendingActionTTL: 24 * time.Hour, ManualJobs: true}
+	cfg := app.Config{AuthorizedTelegramID: AuthorizedID, Timezone: "America/Sao_Paulo", PendingActionTTL: 24 * time.Hour, ReversalTTL: 24 * time.Hour, ManualJobs: true}
 	for _, o := range opts {
 		o(&cfg)
 	}

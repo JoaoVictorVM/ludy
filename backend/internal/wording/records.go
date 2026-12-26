@@ -103,16 +103,42 @@ func ToDelete(d diary.Deletion) string {
 			text.WriteString("\n- " + Record(r))
 		}
 	}
-	return text.String()
+	return text.String() + restored(d)
+}
+
+// restored tells what d takes back to an earlier state, if anything.
+func restored(d diary.Deletion) string {
+	if len(d.Restored) == 0 {
+		return ""
+	}
+	text := "\n\nDe volta ao estado anterior:"
+	for _, r := range d.Restored {
+		text += "\n- " + Record(r)
+	}
+	return text
 }
 
 // Deleted tells what d removed.
 func Deleted(d diary.Deletion) string {
-	var counts []string
-	for _, group := range byKind(d.Records) {
-		counts = append(counts, countOf(group))
+	return "Excluído de " + GameName(d.Game) + ": " + counts(d.Records) + "." + restored(d)
+}
+
+// Undone tells what d, which undid an interaction, changed.
+func Undone(d diary.Deletion) string {
+	text := "Desfeito em " + GameName(d.Game) + "."
+	if len(d.Records) > 0 {
+		text += " Removido: " + counts(d.Records) + "."
 	}
-	return "Excluído de " + GameName(d.Game) + ": " + strings.Join(counts, ", ") + "."
+	return text + restored(d)
+}
+
+// counts tells how many records of each kind there are.
+func counts(records []diary.Record) string {
+	var all []string
+	for _, group := range byKind(records) {
+		all = append(all, countOf(group))
+	}
+	return strings.Join(all, ", ")
 }
 
 // byKind groups records, keeping the order in which the kinds first appear.

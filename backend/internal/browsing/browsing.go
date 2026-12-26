@@ -1,7 +1,8 @@
 // Package browsing is /jogos: it lists the games of the library that pass a
 // filter, by pages, and shows the details of each, from where accesses, wishes and
 // intentions can be ended and any record chosen to be deleted. Each button carries all that it needs, so nothing is
-// stored and buttons never expire.
+// stored and buttons never expire, but for those
+// next to the button that undoes what one of them saved.
 package browsing
 
 import (

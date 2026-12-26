@@ -119,7 +119,7 @@ func (h *Handler) answerTap(ctx context.Context, u telegram.Update) {
 }
 
 // reply does what a message or tap from the authorized account asks and returns
-// the answer.
+// the answer, with a button to undo what it saved.
 func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (telegram.Message, error) {
 	user, err := db.New(tx).GetUserByTelegramID(ctx, u.SenderID)
 	if err != nil {
@@ -130,6 +130,15 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 		return telegram.Message{}, fmt.Errorf("load time zone: %w", err)
 	}
 	in := diary.Interaction{UserID: user.ID, UpdateID: u.ID, Location: location}
+	m, err := h.answer(ctx, tx, in, u)
+	if err != nil {
+		return telegram.Message{}, err
+	}
+	return h.pending.OfferReversal(ctx, tx, in, m)
+}
+
+// answer is reply without the button to undo.
+func (h *Handler) answer(ctx context.Context, tx pgx.Tx, in diary.Interaction, u telegram.Update) (telegram.Message, error) {
 	if u.Tap != nil {
 		switch {
 		case strings.HasPrefix(u.Tap.Data, browsing.Prefix):
