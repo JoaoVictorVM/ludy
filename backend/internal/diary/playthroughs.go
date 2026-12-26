@@ -48,12 +48,14 @@ const (
 // Milestone reports whether k is a milestone.
 func (k EventKind) Milestone() bool { return k == Completed || k == Platinum || k == HundredPercent }
 
-// transitions tells, of each event that changes a playthrough, the states it may
-// happen in and the one it leads to.
+// transitions tells, of each event that is not a milestone, the states it may
+// happen in, none when it begins a playthrough, and the one it leads to.
 var transitions = map[EventKind]struct {
 	from []Status
 	to   Status
 }{
+	Started:   {to: StatusPlaying},
+	Replayed:  {to: StatusPlaying},
 	Paused:    {from: []Status{StatusPlaying}, to: StatusPaused},
 	Abandoned: {from: []Status{StatusPlaying, StatusPaused}, to: StatusAbandoned},
 	Finished:  {from: []Status{StatusPlaying, StatusPaused}, to: StatusFinished},
@@ -255,7 +257,7 @@ func (r *recorder) findPlaythrough(ctx context.Context, g Game, id int64) (Playt
 	if err != nil {
 		return Playthrough{}, nil, fmt.Errorf("find game: %w", err)
 	}
-	r.title = row.Title
+	r.gameID, r.title = row.ID, row.Title
 	history, err := r.history(ctx, row.ID)
 	if err != nil {
 		return Playthrough{}, nil, err

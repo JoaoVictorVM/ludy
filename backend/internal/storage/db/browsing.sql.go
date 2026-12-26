@@ -15,7 +15,7 @@ const cancelPlayLaterEntry = `-- name: CancelPlayLaterEntry :one
 UPDATE play_later_entries e SET status = 'canceled'
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE e.id = $1 AND e.status = 'active' AND l.id = e.library_entry_id AND l.user_id = $2
-RETURNING g.title
+RETURNING g.id AS game_id, g.title
 `
 
 type CancelPlayLaterEntryParams struct {
@@ -23,19 +23,24 @@ type CancelPlayLaterEntryParams struct {
 	UserID int64
 }
 
+type CancelPlayLaterEntryRow struct {
+	GameID int64
+	Title  string
+}
+
 // Returns no row when the user has no such entry active.
-func (q *Queries) CancelPlayLaterEntry(ctx context.Context, arg CancelPlayLaterEntryParams) (string, error) {
+func (q *Queries) CancelPlayLaterEntry(ctx context.Context, arg CancelPlayLaterEntryParams) (CancelPlayLaterEntryRow, error) {
 	row := q.db.QueryRow(ctx, cancelPlayLaterEntry, arg.ID, arg.UserID)
-	var title string
-	err := row.Scan(&title)
-	return title, err
+	var i CancelPlayLaterEntryRow
+	err := row.Scan(&i.GameID, &i.Title)
+	return i, err
 }
 
 const cancelPurchaseWish = `-- name: CancelPurchaseWish :one
 UPDATE purchase_wishes w SET status = 'canceled'
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE w.id = $1 AND w.status = 'active' AND l.id = w.library_entry_id AND l.user_id = $2
-RETURNING w.id, w.library_entry_id, w.status, w.platform, w.store, w.created_at, g.title
+RETURNING w.id, w.library_entry_id, w.status, w.platform, w.store, w.created_at, g.id AS game_id, g.title
 `
 
 type CancelPurchaseWishParams struct {
@@ -45,6 +50,7 @@ type CancelPurchaseWishParams struct {
 
 type CancelPurchaseWishRow struct {
 	PurchaseWish PurchaseWish
+	GameID       int64
 	Title        string
 }
 
@@ -59,6 +65,7 @@ func (q *Queries) CancelPurchaseWish(ctx context.Context, arg CancelPurchaseWish
 		&i.PurchaseWish.Platform,
 		&i.PurchaseWish.Store,
 		&i.PurchaseWish.CreatedAt,
+		&i.GameID,
 		&i.Title,
 	)
 	return i, err
@@ -68,7 +75,7 @@ const endGameAccess = `-- name: EndGameAccess :one
 UPDATE game_accesses a SET status = 'ended', ended_on = $1::date
 FROM library_entries l JOIN games g ON g.id = l.game_id
 WHERE a.id = $2 AND a.status = 'active' AND l.id = a.library_entry_id AND l.user_id = $3
-RETURNING a.id, a.library_entry_id, a.type, a.status, a.platform, a.store, a.format, a.lender, a.due_on, a.created_at, a.ended_on, g.title
+RETURNING a.id, a.library_entry_id, a.type, a.status, a.platform, a.store, a.format, a.lender, a.due_on, a.created_at, a.ended_on, g.id AS game_id, g.title
 `
 
 type EndGameAccessParams struct {
@@ -79,6 +86,7 @@ type EndGameAccessParams struct {
 
 type EndGameAccessRow struct {
 	GameAccess GameAccess
+	GameID     int64
 	Title      string
 }
 
@@ -98,6 +106,7 @@ func (q *Queries) EndGameAccess(ctx context.Context, arg EndGameAccessParams) (E
 		&i.GameAccess.DueOn,
 		&i.GameAccess.CreatedAt,
 		&i.GameAccess.EndedOn,
+		&i.GameID,
 		&i.Title,
 	)
 	return i, err

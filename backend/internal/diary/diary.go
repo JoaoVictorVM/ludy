@@ -48,7 +48,7 @@ func (g Game) Manual() bool { return g.IGDBID == 0 }
 type Kind string
 
 // The kinds of operation. Each names the table of the operation's target. Those
-// that delete a record are named after its RecordKind.
+// that delete or restore a record are named after its RecordKind.
 const (
 	ManualGameCreated       Kind = "manual_game_created"       // games
 	CatalogGameCreated      Kind = "catalog_game_created"      // games
@@ -131,6 +131,7 @@ type Operation struct {
 
 // operationData is what an operation stores besides its kind and target.
 type operationData struct {
+	GameID    int64  `json:"game_id"`
 	GameTitle string `json:"game_title"`
 }
 
@@ -269,14 +270,15 @@ type recorder struct {
 	q       *db.Queries
 	in      Interaction
 	now     pgtype.Timestamptz
-	title   string // of the game the changes are about
+	gameID  int64 // of the game the changes are about
+	title   string
 	done    []Operation
 }
 
 // record stores op, about the game of the changes, and adds it to those done.
 func (r *recorder) record(ctx context.Context, op Operation) error {
 	op.GameTitle = r.title
-	data, err := json.Marshal(operationData{GameTitle: op.GameTitle})
+	data, err := json.Marshal(operationData{GameID: r.gameID, GameTitle: op.GameTitle})
 	if err != nil {
 		return fmt.Errorf("encode operation: %w", err)
 	}
@@ -314,7 +316,7 @@ func (r *recorder) ensureGame(ctx context.Context, g Game) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("ensure game: %w", err)
 	}
-	r.title = row.Title
+	r.gameID, r.title = row.ID, row.Title
 	if kind == "" {
 		return row.ID, nil
 	}
