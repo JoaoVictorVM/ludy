@@ -137,6 +137,7 @@ func (h *Handler) reply(ctx context.Context, tx pgx.Tx, u telegram.Update) (tele
 	return h.pending.OfferReversal(ctx, tx, in, m)
 }
 
+// answer is reply without the button to undo.
 func (h *Handler) answer(ctx context.Context, tx pgx.Tx, in diary.Interaction, u telegram.Update) (telegram.Message, error) {
 	if u.Tap != nil {
 		switch {
