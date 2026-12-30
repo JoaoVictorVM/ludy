@@ -44,18 +44,25 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 		id   int64
 	}
 	done := map[change]bool{}
+	var linkedFrom string
 	for _, op := range operations {
 		// What was changed again since is not in the state this one left.
 		if op.ChangedSince && !strings.HasSuffix(op.Kind, "_created") {
 			continue
 		}
 		done[change{Kind(op.Kind), op.TargetID}] = true
+		if Kind(op.Kind) == LibraryEntryLinked && op.TargetID == g.EntryID {
+			if err := json.Unmarshal(op.Data, &data); err != nil {
+				return Deletion{}, fmt.Errorf("read operation: %w", err)
+			}
+			linkedFrom = data.LinkedFrom
+		}
 	}
 	created := func(r Record) bool { return done[change{r.Kind.created(), r.ID}] }
 
 	records := g.Records()
 	addedGame := created(records[0]) // the library entry, which all the others depend on
-	whole, since, err := g.undoPlaythroughs(records, created)
+	whole, since, err := g.undoPlaythroughs(records, created, operations[0].MergedSince)
 	if err != nil {
 		return Deletion{}, err
 	}
@@ -103,6 +110,9 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 		}
 		plan.Restored = append(plan.Restored, r)
 	}
+	if linkedFrom != "" && !g.Manual() {
+		plan.Restored = append(plan.Restored, Record{Kind: RecordManualGame, ID: g.ID, Title: linkedFrom})
+	}
 	if len(plan.Records) == 0 && len(plan.Restored) == 0 {
 		return Deletion{}, ErrNoRecord
 	}
@@ -111,8 +121,10 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 
 // undoPlaythroughs returns what undoing the created records does to the
 // playthroughs: the IDs of those to remove whole and, of the others, the ID of the
-// first event to remove, which goes with every later change of state.
-func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) bool) (whole map[int64]bool, since map[int64]int64, err error) {
+// first event to remove, which goes with every later change of state. After a merge,
+// one opened later may have come from the other entry, so none is taken back for
+// another to open again.
+func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) bool, merged bool) (whole map[int64]bool, since map[int64]int64, err error) {
 	whole, since = map[int64]bool{}, map[int64]int64{}
 	for _, r := range records {
 		if !created(r) {
@@ -128,7 +140,7 @@ func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) boo
 	// One that opens again takes back what opened another one after it closed.
 	for _, p := range g.Playthroughs {
 		first := since[p.ID]
-		if first == 0 || !p.before(first).Open() {
+		if merged || first == 0 || !p.before(first).Open() {
 			continue
 		}
 		for _, q := range g.Playthroughs {
@@ -193,17 +205,19 @@ func (p PlaythroughRecord) before(eventID int64) Playthrough {
 	return was
 }
 
-// restore takes a record back to the state r tells.
-func restore(ctx context.Context, q *db.Queries, r Record) error {
-	switch r.Kind {
+// restore takes a record back to the state it tells.
+func (r *recorder) restore(ctx context.Context, record Record) error {
+	switch record.Kind {
+	case RecordManualGame:
+		return r.unlink(ctx, record.Title)
 	case RecordAccess:
-		return q.ReactivateGameAccess(ctx, r.ID)
+		return r.q.ReactivateGameAccess(ctx, record.ID)
 	case RecordWish:
-		return q.ReactivatePurchaseWish(ctx, r.ID)
+		return r.q.ReactivatePurchaseWish(ctx, record.ID)
 	case RecordPlayLater:
-		return q.ReactivatePlayLaterEntry(ctx, r.ID)
+		return r.q.ReactivatePlayLaterEntry(ctx, record.ID)
 	case RecordPlaythrough:
-		return q.SetPlaythroughStatus(ctx, db.SetPlaythroughStatusParams{ID: r.ID, Status: string(r.Playthrough.Status)})
+		return r.q.SetPlaythroughStatus(ctx, db.SetPlaythroughStatusParams{ID: record.ID, Status: string(record.Playthrough.Status)})
 	}
-	return fmt.Errorf("a %s has no state", r.Kind)
+	return fmt.Errorf("a %s has no state", record.Kind)
 }

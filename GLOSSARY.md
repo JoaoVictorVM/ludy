@@ -32,6 +32,10 @@ _Avoid_: Posse como conceito separado
 Um acesso do tipo próprio; "possuir um jogo" significa ter ao menos um acesso próprio ativo.
 _Avoid_: Posse, cópia (como entidade)
 
+**Vinculação**:
+Dizer a qual jogo da IGDB corresponde um registro manual, que passa a ser esse jogo com todos os seus registros. Se o jogo já tem uma entrada na biblioteca, é uma fusão.
+_Avoid_: Importar, converter
+
 **Fusão**:
 Unir duas entradas da biblioteca que se revelaram o mesmo jogo (por exemplo, um registro manual e o da IGDB); as jogatinas convivem sem se misturar e uma das entradas deixa de existir, por isso exige aprovação.
 _Avoid_: Mesclar jogatinas, deduplicar

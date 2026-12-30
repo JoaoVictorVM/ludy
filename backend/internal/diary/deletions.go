@@ -60,6 +60,8 @@ type Record struct {
 	Time        PlayedTime // of RecordTotal and RecordSession
 	Rating      float64
 	Note        NoteRecord
+	// Title is that of a manual game to restore, whose ID is the one it is linked to.
+	Title string `json:",omitempty"` // so that it does not change the other fingerprints
 }
 
 // Deletable reports whether the user may choose to delete r by itself. The
@@ -139,7 +141,11 @@ type Deletion struct {
 
 // Fingerprint changes whenever something about the records to remove or restore does.
 func (d Deletion) Fingerprint() (string, error) {
-	data, err := json.Marshal(slices.Concat(d.Records, d.Restored))
+	return fingerprint(slices.Concat(d.Records, d.Restored))
+}
+
+func fingerprint(records any) (string, error) {
+	data, err := json.Marshal(records)
 	if err != nil {
 		return "", fmt.Errorf("encode records: %w", err)
 	}
@@ -214,7 +220,7 @@ func (d *Diary) Delete(ctx context.Context, tx pgx.Tx, in Interaction, plan Dele
 		}
 	}
 	for _, record := range plan.Restored {
-		if err := restore(ctx, r.q, record); err != nil {
+		if err := r.restore(ctx, record); err != nil {
 			return fmt.Errorf("restore %s %d: %w", record.Kind, record.ID, err)
 		}
 		if err := r.record(ctx, Operation{Kind: record.Kind.restored(), TargetID: record.ID}); err != nil {
