@@ -248,9 +248,6 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 // findGame searches for title. A single result from the catalog is used at
 // once, unless the library has another game with the very title typed; otherwise
 // the user chooses.
-//
-// shortcut: the search holds the update's transaction open, upgrade when more
-// than one user shares the bot.
 func (w *Workflow) findGame(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
 	title, ok := parseTitle(typed)
 	if !ok {
@@ -285,6 +282,9 @@ func (p *progress) titleTooLong() telegram.Message {
 // search returns the games that match title: first those of the catalog, as many as
 // found tells, then the others of the library. It also reports whether the catalog
 // was unavailable.
+//
+// shortcut: the search holds the update's transaction open, upgrade when more
+// than one user shares the bot.
 func (w *Workflow) search(ctx context.Context, tx pgx.Tx, in diary.Interaction, title string) (found int, options []diary.Game, unavailable bool, err error) {
 	games, err := w.catalog.Search(ctx, title)
 	unavailable = errors.Is(err, catalog.ErrUnavailable)
