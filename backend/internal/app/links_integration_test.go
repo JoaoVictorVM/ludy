@@ -141,7 +141,7 @@ func TestLinkingToAGameInTheLibraryPreparesAMerge(t *testing.T) {
 
 	want := `Fundir o registro manual “Hadess” com Hades (2020)?
 
-A entrada manual “Hadess” deixa de existir, e tudo o que está nela passa para Hades (2020). As jogatinas continuam separadas.
+A entrada manual “Hadess” deixa de existir, e tudo o que está nela passa para Hades (2020). As jogatinas continuam separadas. Não dá para desfazer.
 
 1 acesso
 - acesso próprio (PC), ativo
@@ -329,6 +329,78 @@ func TestRecordsMovedByAMergeCanStillBeUndone(t *testing.T) {
 	wantText(t, undo(t, bot, id, bought), "Desfeito em Hades (2020)", "1 acesso")
 	if n := count(t, bot, "game_accesses"); n != 0 {
 		t.Errorf("%d accesses, want none", n)
+	}
+}
+
+func TestUndoingALinkLeavesALaterEntryOfTheGameAlone(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	register(t, bot, 1000, typed)
+	bot.Catalog.Add(hades)
+	linked := tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)")
+	tap(t, bot, id(), chooseToDelete(t, bot, id, "Hades (2020)", "entrada da biblioteca"), "Aprovar exclusão")
+	register(t, bot, 1010, "hades")
+
+	wantText(t, undo(t, bot, id, linked), "Não há mais nada para desfazer")
+	wantLibrary(t, bot, "Hades|igdb|active")
+}
+
+func TestLinkCannotBeUndoneOnceAnotherEntryWasMergedIntoIt(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	bot.Catalog.Add(hades)
+	register(t, bot, 1000, typed)
+	linked := tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)")
+	answered(t, bot, id, typed, "Anotar", "Outra entrada")
+	tap(t, bot, id(), tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)"), "Aprovar fusão")
+
+	wantText(t, undo(t, bot, id, linked), "Nada mudou")
+	wantLibrary(t, bot, "Hades|igdb|active")
+}
+
+func TestUndoingAfterAMergeSparesThePlaythroughsOfTheOtherEntry(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	bot.Catalog.Add(hades)
+	answered(t, bot, id, typed, "Comecei", "Hoje")
+	answered(t, bot, id, typed, "Encerrei", "Hoje")
+	finished := last(bot)
+	playthroughToday(t, bot, 1000, "Comecei") // of Hades, on its own
+	tap(t, bot, id(), tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)"), "Aprovar fusão")
+
+	wantText(t, undo(t, bot, id, finished), "outra jogatina aberta", "Nada mudou")
+
+	playthroughToday(t, bot, 1010, "Encerrei")
+	wantText(t, undo(t, bot, id, finished), "Desfeito")
+	wantRows(t, bot, storedPlaythroughs, "Hades|playing", "Hades|finished")
+}
+
+func TestPendingDeletionFollowsItsRecordThroughAMerge(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	answered(t, bot, id, typed, "Anotar", "Texto")
+	bot.Catalog.Add(hades)
+	register(t, bot, 1000, "hades")
+	deletion := chooseToDelete(t, bot, id, typed, "anotação em 14/12/2026: Texto")
+	tap(t, bot, id(), tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)"), "Aprovar fusão")
+
+	wantText(t, tap(t, bot, id(), deletion, "Aprovar exclusão"), "Excluído de Hades (2020): 1 anotação")
+	if n := count(t, bot, "notes"); n != 0 {
+		t.Errorf("%d notes, want none", n)
+	}
+}
+
+func TestUndoingTheRegistrationAfterUndoingItsLink(t *testing.T) {
+	bot := apptest.Start(t)
+	id := updateIDs()
+	register(t, bot, 1000, typed)
+	registered := last(bot)
+	bot.Catalog.Add(hades)
+	undo(t, bot, id, tap(t, bot, id(), search(t, bot, id, "hades"), "1. Hades (2020)"))
+
+	wantText(t, undo(t, bot, id, registered), "Desfeito em "+typed)
+	if n := total(t, bot); n != 0 {
+		t.Errorf("%d records left, want none", n)
 	}
 }
 

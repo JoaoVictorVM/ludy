@@ -25,7 +25,9 @@ func (q *Queries) ChangeGameOfLibraryEntry(ctx context.Context, arg ChangeGameOf
 }
 
 const changeGameOfOperations = `-- name: ChangeGameOfOperations :exec
-UPDATE operations SET data = jsonb_set(data, '{game_id}', to_jsonb($1::bigint))
+UPDATE operations
+SET data = jsonb_set(data, '{game_id}', to_jsonb($1::bigint)),
+    target_id = CASE WHEN kind = 'manual_game_created' THEN $1 ELSE target_id END
 WHERE user_id = $2 AND data -> 'game_id' = to_jsonb($3::bigint)
 `
 
@@ -42,18 +44,36 @@ func (q *Queries) ChangeGameOfOperations(ctx context.Context, arg ChangeGameOfOp
 	return err
 }
 
-const convertManualGame = `-- name: ConvertManualGame :exec
+const changeGameOfPendingDeletions = `-- name: ChangeGameOfPendingDeletions :exec
+UPDATE pending_actions SET arguments = jsonb_set(arguments, '{game_id}', to_jsonb($1::bigint))
+WHERE user_id = $2 AND operation = 'deletion' AND status = 'pending'
+  AND arguments -> 'game_id' = to_jsonb($3::bigint)
+`
+
+type ChangeGameOfPendingDeletionsParams struct {
+	ToGameID   int64
+	UserID     int64
+	FromGameID int64
+}
+
+// Lets a deletion prepared before still find its record.
+func (q *Queries) ChangeGameOfPendingDeletions(ctx context.Context, arg ChangeGameOfPendingDeletionsParams) error {
+	_, err := q.db.Exec(ctx, changeGameOfPendingDeletions, arg.ToGameID, arg.UserID, arg.FromGameID)
+	return err
+}
+
+const linkManualGame = `-- name: LinkManualGame :exec
 UPDATE games SET source = 'igdb', igdb_id = $1::bigint WHERE id = $2 AND source = 'manual'
 `
 
-type ConvertManualGameParams struct {
+type LinkManualGameParams struct {
 	IgdbID int64
 	ID     int64
 }
 
 // UpdateIGDBGame fills in what else the catalog tells.
-func (q *Queries) ConvertManualGame(ctx context.Context, arg ConvertManualGameParams) error {
-	_, err := q.db.Exec(ctx, convertManualGame, arg.IgdbID, arg.ID)
+func (q *Queries) LinkManualGame(ctx context.Context, arg LinkManualGameParams) error {
+	_, err := q.db.Exec(ctx, linkManualGame, arg.IgdbID, arg.ID)
 	return err
 }
 

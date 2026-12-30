@@ -28,7 +28,7 @@ func (d *Diary) Link(ctx context.Context, tx pgx.Tx, in Interaction, manualID in
 	row, err := r.q.GetGameByIGDBID(ctx, g.IGDBID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		row, err = r.storeCatalogGame(ctx, g, func(details catalog.Details) error {
-			return r.q.ConvertManualGame(ctx, db.ConvertManualGameParams{ID: manualID, IgdbID: details.IGDBID})
+			return r.q.LinkManualGame(ctx, db.LinkManualGameParams{ID: manualID, IgdbID: details.IGDBID})
 		})
 	} else if err == nil {
 		err = r.linkToStored(ctx, manualID, row.ID)
@@ -36,8 +36,12 @@ func (d *Diary) Link(ctx context.Context, tx pgx.Tx, in Interaction, manualID in
 	if err != nil {
 		return nil, fmt.Errorf("link game: %w", err)
 	}
+	entryID, err := r.q.GetLibraryEntryID(ctx, db.GetLibraryEntryIDParams{UserID: in.UserID, GameID: row.ID})
+	if err != nil {
+		return nil, fmt.Errorf("find the linked library entry: %w", err)
+	}
 	r.gameID, r.title = row.ID, row.Title
-	if err := r.record(ctx, Operation{Kind: GameLinked, TargetID: row.ID, LinkedFrom: manual.Title}); err != nil {
+	if err := r.record(ctx, Operation{Kind: LibraryEntryLinked, TargetID: entryID, LinkedFrom: manual.Title}); err != nil {
 		return nil, err
 	}
 	return r.done, nil
@@ -64,7 +68,16 @@ func (r *recorder) changeGame(ctx context.Context, from, to int64) error {
 	if err := r.q.ChangeGameOfLibraryEntry(ctx, db.ChangeGameOfLibraryEntryParams{UserID: r.in.UserID, FromGameID: from, ToGameID: to}); err != nil {
 		return err
 	}
-	return r.q.ChangeGameOfOperations(ctx, db.ChangeGameOfOperationsParams{UserID: r.in.UserID, FromGameID: from, ToGameID: to})
+	return r.followGame(ctx, from, to)
+}
+
+// followGame makes what was recorded or prepared about a game be about the one its
+// records are now of.
+func (r *recorder) followGame(ctx context.Context, from, to int64) error {
+	if err := r.q.ChangeGameOfOperations(ctx, db.ChangeGameOfOperationsParams{UserID: r.in.UserID, FromGameID: from, ToGameID: to}); err != nil {
+		return err
+	}
+	return r.q.ChangeGameOfPendingDeletions(ctx, db.ChangeGameOfPendingDeletionsParams{UserID: r.in.UserID, FromGameID: from, ToGameID: to})
 }
 
 // unlink takes the entry of the game of the changes back to a manual game.
@@ -189,9 +202,7 @@ func (d *Diary) Merge(ctx context.Context, tx pgx.Tx, in Interaction, m Merge) e
 		func() error {
 			return r.q.MoveNotes(ctx, db.MoveNotesParams{FromEntryID: m.fromEntryID, ToEntryID: m.intoEntryID})
 		},
-		func() error {
-			return r.q.ChangeGameOfOperations(ctx, db.ChangeGameOfOperationsParams{UserID: in.UserID, FromGameID: m.Manual.ID, ToGameID: m.Into.ID})
-		},
+		func() error { return r.followGame(ctx, m.Manual.ID, m.Into.ID) },
 		func() error { return r.q.DeleteLibraryEntry(ctx, m.fromEntryID) },
 		func() error { return r.q.DeleteManualGame(ctx, m.Manual.ID) },
 	} {

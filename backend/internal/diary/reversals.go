@@ -51,7 +51,7 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 			continue
 		}
 		done[change{Kind(op.Kind), op.TargetID}] = true
-		if Kind(op.Kind) == GameLinked {
+		if Kind(op.Kind) == LibraryEntryLinked && op.TargetID == g.EntryID {
 			if err := json.Unmarshal(op.Data, &data); err != nil {
 				return Deletion{}, fmt.Errorf("read operation: %w", err)
 			}
@@ -62,7 +62,7 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 
 	records := g.Records()
 	addedGame := created(records[0]) // the library entry, which all the others depend on
-	whole, since, err := g.undoPlaythroughs(records, created)
+	whole, since, err := g.undoPlaythroughs(records, created, operations[0].MergedSince)
 	if err != nil {
 		return Deletion{}, err
 	}
@@ -121,8 +121,10 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 
 // undoPlaythroughs returns what undoing the created records does to the
 // playthroughs: the IDs of those to remove whole and, of the others, the ID of the
-// first event to remove, which goes with every later change of state.
-func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) bool) (whole map[int64]bool, since map[int64]int64, err error) {
+// first event to remove, which goes with every later change of state. After a merge,
+// one opened later may have come from the other entry, so none is taken back for
+// another to open again.
+func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) bool, merged bool) (whole map[int64]bool, since map[int64]int64, err error) {
 	whole, since = map[int64]bool{}, map[int64]int64{}
 	for _, r := range records {
 		if !created(r) {
@@ -138,7 +140,7 @@ func (g GameDetails) undoPlaythroughs(records []Record, created func(Record) boo
 	// One that opens again takes back what opened another one after it closed.
 	for _, p := range g.Playthroughs {
 		first := since[p.ID]
-		if first == 0 || !p.before(first).Open() {
+		if merged || first == 0 || !p.before(first).Open() {
 			continue
 		}
 		for _, q := range g.Playthroughs {

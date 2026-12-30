@@ -24,7 +24,7 @@ func operation(op diary.Operation) string {
 	switch op.Kind {
 	case diary.ManualGameCreated:
 		return "registrado manualmente, só com o título"
-	case diary.GameLinked:
+	case diary.LibraryEntryLinked:
 		return fmt.Sprintf("vinculado à IGDB (antes: registro manual “%s”)", op.LinkedFrom)
 	case diary.LibraryEntryCreated:
 		return "adicionado à biblioteca"

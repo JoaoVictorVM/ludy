@@ -52,8 +52,8 @@ type Kind string
 const (
 	ManualGameCreated       Kind = "manual_game_created"       // games
 	CatalogGameCreated      Kind = "catalog_game_created"      // games
-	GameLinked              Kind = "game_linked"               // games
 	LibraryEntryCreated     Kind = "library_entry_created"     // library_entries
+	LibraryEntryLinked      Kind = "library_entry_linked"      // library_entries
 	LibraryEntryMerged      Kind = "library_entry_merged"      // library_entries, the one that remains
 	PlayLaterCreated        Kind = "play_later_created"        // play_later_entries
 	PlayLaterResolved       Kind = "play_later_resolved"       // play_later_entries
@@ -129,7 +129,7 @@ type Operation struct {
 	Rating Rating
 	// Note is the one created, in NoteCreated.
 	Note Note
-	// LinkedFrom is the title the game had as a manual one, in GameLinked.
+	// LinkedFrom is the title the game had as a manual one, in LibraryEntryLinked.
 	LinkedFrom string
 }
 

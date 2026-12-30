@@ -119,12 +119,14 @@ func listed(records []diary.Record) string {
 // ToMerge asks to approve m, telling everything it moves and what ceases to exist.
 func ToMerge(m diary.Merge) string {
 	into := GameName(m.Into)
-	text := fmt.Sprintf("Fundir o registro manual “%s” com %s?\n\nA entrada manual “%[1]s” deixa de existir, e tudo o que está nela passa para %[2]s. As jogatinas continuam separadas.",
+	text := fmt.Sprintf("Fundir o registro manual “%s” com %s?\n\nA entrada manual “%[1]s” deixa de existir, e tudo o que está nela passa para %[2]s. As jogatinas continuam separadas. Não dá para desfazer.",
 		m.Manual.Title, into)
 	if m.Canceled != 0 {
-		text += "\n\nAs duas entradas têm uma intenção de jogar ativa: fica a mais antiga, " + map[bool]string{
-			true: "a de " + into + ", e a do registro manual", false: "a do registro manual, e a de " + into,
-		}[m.CancelsManual()] + " é cancelada."
+		oldest, newest := "do registro manual", "de "+into
+		if m.CancelsManual() {
+			oldest, newest = newest, oldest
+		}
+		text += fmt.Sprintf("\n\nAs duas entradas têm uma intenção de jogar ativa: fica a mais antiga, a %s, e a %s é cancelada.", oldest, newest)
 	}
 	if len(m.Moved) == 0 {
 		return text + "\n\nEla não tem registros para mover."
