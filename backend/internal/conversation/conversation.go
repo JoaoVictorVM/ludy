@@ -26,7 +26,7 @@ import (
 const Greeting = "Oi! Eu sou o Ludy, seu diário de jogos. Envie /registrar para anotar um jogo que você tem, quer comprar, quer jogar ou está jogando, /jogos para ver sua biblioteca ou /ajuda para ver os comandos."
 
 // Help is the answer to /ajuda.
-const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/jogos - mostra sua biblioteca por filtros e os detalhes de cada jogo, de onde dá para excluir registros\n/ajuda - mostra esta lista"
+const Help = "Comandos disponíveis:\n/start - mostra a saudação\n/registrar - registra algo sobre um jogo; pode vir com o título, como /registrar Hades\n/jogos - mostra sua biblioteca por filtros e os detalhes de cada jogo, de onde dá para excluir registros e vincular à IGDB os manuais\n/ajuda - mostra esta lista"
 
 // NotUnderstood is the answer to free text and unknown commands.
 const NotUnderstood = "Ainda não entendo essa mensagem. Envie /ajuda para ver o que já sei fazer."

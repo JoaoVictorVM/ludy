@@ -104,8 +104,8 @@ func (a *App) Run(ctx context.Context) error {
 		defer func() { <-a.jobs.Stopped() }()
 	}
 	d := diary.New(a.catalog, a.clock)
-	registrar := registration.New(a.catalog, d, a.clock)
 	actions := pending.New(d, a.jobs, a.clock, a.cfg.PendingActionTTL, a.cfg.ReversalTTL)
+	registrar := registration.New(a.catalog, d, actions, a.clock)
 	h := conversation.NewHandler(a.cfg.AuthorizedTelegramID, a.pool, outbox.New(a.jobs, a.clock), a.transport, registrar, browsing.New(d), actions, a.clock, a.log)
 	return a.transport.Run(ctx, h.Handle)
 }

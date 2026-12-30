@@ -1,5 +1,6 @@
 // Package registration is the workflow of /registrar: it finds the game, asks
-// what to register and hands that to the diary. Its progress is stored, so it
+// what to register and hands that to the diary. It is also that of linking a manual
+// game to one of the catalog, which finds it the same way. Its progress is stored, so it
 // survives a restart, and expires when abandoned.
 package registration
 
@@ -20,6 +21,7 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/catalog"
 	"github.com/JoaoVictorVM/ludy/backend/internal/clock"
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
+	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
@@ -114,33 +116,43 @@ type progress struct {
 type Workflow struct {
 	catalog catalog.Catalog
 	diary   *diary.Diary
+	pending *pending.Actions
 	clock   clock.Clock
 }
 
-// New returns a Workflow finding games in games and registering them in d.
-func New(games catalog.Catalog, d *diary.Diary, c clock.Clock) *Workflow {
-	return &Workflow{catalog: games, diary: d, clock: c}
+// New returns a Workflow finding games in games and registering them in d. Merges
+// are prepared in p.
+func New(games catalog.Catalog, d *diary.Diary, p *pending.Actions, c clock.Clock) *Workflow {
+	return &Workflow{catalog: games, diary: d, pending: p, clock: c}
 }
 
 // Start begins the workflow, replacing the one in progress. With a title it
 // goes straight to finding the game.
 func (w *Workflow) Start(ctx context.Context, tx pgx.Tx, in diary.Interaction, title string) (telegram.Message, error) {
-	q := db.New(tx)
-	if err := q.DeleteWorkflowSession(ctx, in.UserID); err != nil {
-		return telegram.Message{}, fmt.Errorf("replace workflow: %w", err)
-	}
-	// A new row, so that the buttons of the previous workflow do not act on this one.
-	id, err := q.CreateWorkflowSession(ctx, db.CreateWorkflowSessionParams{
-		UserID: in.UserID, Step: stepTitle, State: []byte("{}"), ExpiresAt: w.expiry(),
-	})
+	p, err := w.begin(ctx, tx, in, stepTitle)
 	if err != nil {
-		return telegram.Message{}, fmt.Errorf("start workflow: %w", err)
+		return telegram.Message{}, err
 	}
-	p := &progress{id: id, step: stepTitle}
 	if title == "" {
 		return telegram.Message{Text: "Qual jogo você quer registrar? Envie o título.", Buttons: p.buttons()}, nil
 	}
 	return w.findGame(ctx, tx, in, p, title)
+}
+
+// begin starts a workflow at step, replacing the one in progress.
+func (w *Workflow) begin(ctx context.Context, tx pgx.Tx, in diary.Interaction, step string) (*progress, error) {
+	q := db.New(tx)
+	if err := q.DeleteWorkflowSession(ctx, in.UserID); err != nil {
+		return nil, fmt.Errorf("replace workflow: %w", err)
+	}
+	// A new row, so that the buttons of the previous workflow do not act on this one.
+	id, err := q.CreateWorkflowSession(ctx, db.CreateWorkflowSessionParams{
+		UserID: in.UserID, Step: step, State: []byte("{}"), ExpiresAt: w.expiry(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start workflow: %w", err)
+	}
+	return &progress{id: id, step: step}, nil
 }
 
 // Text takes a message as the title of the game or the answer to a question, if
@@ -153,6 +165,9 @@ func (w *Workflow) Text(ctx context.Context, tx pgx.Tx, in diary.Interaction, te
 	case p.step == stepTitle:
 		m, err := w.findGame(ctx, tx, in, p, text)
 		return m, true, err
+	case p.step == stepLink:
+		m, err := w.findToLink(ctx, tx, in, p, text)
+		return m, true, err
 	case p.asking():
 		m, err := w.answerText(ctx, tx, in, p, text)
 		return m, true, err
@@ -162,6 +177,9 @@ func (w *Workflow) Text(ctx context.Context, tx pgx.Tx, in diary.Interaction, te
 
 // Tap handles a tap on one of the workflow's buttons.
 func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, data string) (telegram.Message, error) {
+	if gameID, ok := strings.CutPrefix(data, linkPrefix); ok {
+		return w.startLink(ctx, tx, in, gameID)
+	}
 	p, err := w.load(ctx, tx, in)
 	if err != nil {
 		return telegram.Message{}, err
@@ -185,6 +203,9 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 			return stale, nil
 		}
 		return w.askEvent(ctx, tx, p, p.state.Options[i])
+
+	case action == actionGame && p.step == stepLink:
+		return w.link(ctx, tx, in, p, argument)
 
 	case action == actionManual && p.step == stepGame:
 		return w.askEvent(ctx, tx, p, manualGame(p.state.Title))
@@ -231,32 +252,51 @@ func (w *Workflow) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, dat
 // shortcut: the search holds the update's transaction open, upgrade when more
 // than one user shares the bot.
 func (w *Workflow) findGame(ctx context.Context, tx pgx.Tx, in diary.Interaction, p *progress, typed string) (telegram.Message, error) {
-	title := strings.Join(strings.Fields(typed), " ")
-	if utf8.RuneCountInString(title) > maxTitle {
-		return telegram.Message{Text: "Esse título é longo demais. Envie um mais curto.", Buttons: p.buttons()}, nil
+	title, ok := parseTitle(typed)
+	if !ok {
+		return p.titleTooLong(), nil
 	}
-	found, err := w.catalog.Search(ctx, title)
-	unavailable := errors.Is(err, catalog.ErrUnavailable)
-	if err != nil && !unavailable {
-		return telegram.Message{}, fmt.Errorf("search catalog: %w", err)
-	}
-	found = found[:min(len(found), maxResults)]
-	known, err := w.diary.FindInLibrary(ctx, tx, in.UserID, title, found, maxOptions)
+	found, options, unavailable, err := w.search(ctx, tx, in, title)
 	if err != nil {
 		return telegram.Message{}, err
 	}
-
-	options := mergeOptions(found, known)
 	options = options[:min(len(options), maxOptions)]
 	p.state = state{Title: title, Options: options}
 	sameTitle := func(g diary.Game) bool { return strings.EqualFold(g.Title, title) }
 	switch {
 	case !unavailable && len(options) == 0:
 		return w.askEvent(ctx, tx, p, manualGame(title))
-	case len(found) == 1 && !slices.ContainsFunc(options[1:], sameTitle):
+	case found == 1 && !slices.ContainsFunc(options[1:], sameTitle):
 		return w.askEvent(ctx, tx, p, options[0])
 	}
 	return w.askGame(ctx, tx, p, unavailable)
+}
+
+// parseTitle returns the title typed, or false when it is too long.
+func parseTitle(typed string) (string, bool) {
+	title := strings.Join(strings.Fields(typed), " ")
+	return title, utf8.RuneCountInString(title) <= maxTitle
+}
+
+func (p *progress) titleTooLong() telegram.Message {
+	return telegram.Message{Text: "Esse título é longo demais. Envie um mais curto.", Buttons: p.buttons()}
+}
+
+// search returns the games that match title: first those of the catalog, as many as
+// found tells, then the others of the library. It also reports whether the catalog
+// was unavailable.
+func (w *Workflow) search(ctx context.Context, tx pgx.Tx, in diary.Interaction, title string) (found int, options []diary.Game, unavailable bool, err error) {
+	games, err := w.catalog.Search(ctx, title)
+	unavailable = errors.Is(err, catalog.ErrUnavailable)
+	if err != nil && !unavailable {
+		return 0, nil, false, fmt.Errorf("search catalog: %w", err)
+	}
+	games = games[:min(len(games), maxResults)]
+	known, err := w.diary.FindInLibrary(ctx, tx, in.UserID, title, games, maxOptions)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return len(games), mergeOptions(games, known), unavailable, nil
 }
 
 // mergeOptions returns the catalog's games, replaced by the library's when they

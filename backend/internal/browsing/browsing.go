@@ -1,8 +1,9 @@
 // Package browsing is /jogos: it lists the games of the library that pass a
 // filter, by pages, and shows the details of each, from where accesses, wishes and
-// intentions can be ended and any record chosen to be deleted. Each button carries all that it needs, so nothing is
-// stored and buttons never expire, but for those
-// next to the button that undoes what one of them saved.
+// intentions can be ended, a manual game linked to the catalog and any record
+// chosen to be deleted. Each button carries all that it needs, so nothing is stored
+// and buttons never expire, but for those next to the button that undoes what one of
+// them saved.
 package browsing
 
 import (
@@ -17,6 +18,7 @@ import (
 
 	"github.com/JoaoVictorVM/ludy/backend/internal/diary"
 	"github.com/JoaoVictorVM/ludy/backend/internal/pending"
+	"github.com/JoaoVictorVM/ludy/backend/internal/registration"
 	"github.com/JoaoVictorVM/ludy/backend/internal/telegram"
 	"github.com/JoaoVictorVM/ludy/backend/internal/wording"
 )
@@ -301,6 +303,9 @@ func (b *Browser) details(ctx context.Context, tx pgx.Tx, in diary.Interaction, 
 		if p.Status == diary.RecordActive {
 			offer("Cancelar intenção de jogar", actionCancelPlayLater, p.ID)
 		}
+	}
+	if g.Manual() {
+		rows = append(rows, []telegram.Button{{Text: "Vincular à IGDB", Data: registration.LinkData(gameID)}})
 	}
 	rows = append(rows, []telegram.Button{{Text: "Excluir registro", Data: l.data(actionDelete, gameID, 1)}}, l.back())
 	return telegram.Message{Text: describe(g), ImageURL: g.CoverURL, Buttons: rows}, nil
