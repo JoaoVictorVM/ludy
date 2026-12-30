@@ -52,7 +52,9 @@ type Kind string
 const (
 	ManualGameCreated       Kind = "manual_game_created"       // games
 	CatalogGameCreated      Kind = "catalog_game_created"      // games
+	GameLinked              Kind = "game_linked"               // games
 	LibraryEntryCreated     Kind = "library_entry_created"     // library_entries
+	LibraryEntryMerged      Kind = "library_entry_merged"      // library_entries, the one that remains
 	PlayLaterCreated        Kind = "play_later_created"        // play_later_entries
 	PlayLaterResolved       Kind = "play_later_resolved"       // play_later_entries
 	PlayLaterCanceled       Kind = "play_later_canceled"       // play_later_entries
@@ -127,12 +129,16 @@ type Operation struct {
 	Rating Rating
 	// Note is the one created, in NoteCreated.
 	Note Note
+	// LinkedFrom is the title the game had as a manual one, in GameLinked.
+	LinkedFrom string
 }
 
 // operationData is what an operation stores besides its kind and target.
 type operationData struct {
 	GameID    int64  `json:"game_id"`
 	GameTitle string `json:"game_title"`
+	// LinkedFrom is that of the Operation.
+	LinkedFrom string `json:"linked_from,omitempty"`
 }
 
 // Diary runs the operations. Each works in the caller's transaction, which must
@@ -278,7 +284,7 @@ type recorder struct {
 // record stores op, about the game of the changes, and adds it to those done.
 func (r *recorder) record(ctx context.Context, op Operation) error {
 	op.GameTitle = r.title
-	data, err := json.Marshal(operationData{GameID: r.gameID, GameTitle: op.GameTitle})
+	data, err := json.Marshal(operationData{GameID: r.gameID, GameTitle: op.GameTitle, LinkedFrom: op.LinkedFrom})
 	if err != nil {
 		return fmt.Errorf("encode operation: %w", err)
 	}
@@ -331,7 +337,9 @@ func (r *recorder) findOrCreateGame(ctx context.Context, g Game) (db.Game, Kind,
 	case g.ID != 0 || !errors.Is(err, pgx.ErrNoRows):
 		return row, "", err
 	case !g.Manual():
-		row, err = r.createCatalogGame(ctx, g.Game)
+		row, err = r.storeCatalogGame(ctx, g.Game, func(details catalog.Details) error {
+			return r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{IgdbID: details.IGDBID, Title: details.Title, Now: r.now})
+		})
 		return row, CatalogGameCreated, err
 	default:
 		row, err = r.q.CreateManualGame(ctx, db.CreateManualGameParams{Title: g.Title, Now: r.now})
@@ -352,12 +360,12 @@ func (r *recorder) findGame(ctx context.Context, g Game) (db.Game, error) {
 	}
 }
 
-// createCatalogGame stores what the catalog tells about g, or what is already
-// known from the search when it is unavailable.
+// storeCatalogGame stores what the catalog tells about g, or what is already
+// known from the search when it is unavailable, in the row that create makes.
 //
 // shortcut: the catalog is asked with the update's transaction open, upgrade
 // when more than one user shares the bot.
-func (r *recorder) createCatalogGame(ctx context.Context, g catalog.Game) (db.Game, error) {
+func (r *recorder) storeCatalogGame(ctx context.Context, g catalog.Game, create func(catalog.Details) error) (db.Game, error) {
 	details := catalog.Details{Game: g}
 	var obtainedAt pgtype.Timestamptz
 	found, err := r.catalog.Details(ctx, []int64{g.IGDBID})
@@ -371,7 +379,7 @@ func (r *recorder) createCatalogGame(ctx context.Context, g catalog.Game) (db.Ga
 		}
 	}
 
-	if err := r.q.CreateIGDBGame(ctx, db.CreateIGDBGameParams{IgdbID: details.IGDBID, Title: details.Title, Now: r.now}); err != nil {
+	if err := create(details); err != nil {
 		return db.Game{}, err
 	}
 	return storeDetails(ctx, r.q, details, obtainedAt)

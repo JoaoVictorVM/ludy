@@ -44,12 +44,19 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 		id   int64
 	}
 	done := map[change]bool{}
+	var linkedFrom string
 	for _, op := range operations {
 		// What was changed again since is not in the state this one left.
 		if op.ChangedSince && !strings.HasSuffix(op.Kind, "_created") {
 			continue
 		}
 		done[change{Kind(op.Kind), op.TargetID}] = true
+		if Kind(op.Kind) == GameLinked {
+			if err := json.Unmarshal(op.Data, &data); err != nil {
+				return Deletion{}, fmt.Errorf("read operation: %w", err)
+			}
+			linkedFrom = data.LinkedFrom
+		}
 	}
 	created := func(r Record) bool { return done[change{r.Kind.created(), r.ID}] }
 
@@ -102,6 +109,9 @@ func (d *Diary) PlanReversal(ctx context.Context, tx pgx.Tx, in Interaction, upd
 			continue
 		}
 		plan.Restored = append(plan.Restored, r)
+	}
+	if linkedFrom != "" && !g.Manual() {
+		plan.Restored = append(plan.Restored, Record{Kind: RecordManualGame, ID: g.ID, Title: linkedFrom})
 	}
 	if len(plan.Records) == 0 && len(plan.Restored) == 0 {
 		return Deletion{}, ErrNoRecord
@@ -193,17 +203,19 @@ func (p PlaythroughRecord) before(eventID int64) Playthrough {
 	return was
 }
 
-// restore takes a record back to the state r tells.
-func restore(ctx context.Context, q *db.Queries, r Record) error {
-	switch r.Kind {
+// restore takes a record back to the state it tells.
+func (r *recorder) restore(ctx context.Context, record Record) error {
+	switch record.Kind {
+	case RecordManualGame:
+		return r.unlink(ctx, record.Title)
 	case RecordAccess:
-		return q.ReactivateGameAccess(ctx, r.ID)
+		return r.q.ReactivateGameAccess(ctx, record.ID)
 	case RecordWish:
-		return q.ReactivatePurchaseWish(ctx, r.ID)
+		return r.q.ReactivatePurchaseWish(ctx, record.ID)
 	case RecordPlayLater:
-		return q.ReactivatePlayLaterEntry(ctx, r.ID)
+		return r.q.ReactivatePlayLaterEntry(ctx, record.ID)
 	case RecordPlaythrough:
-		return q.SetPlaythroughStatus(ctx, db.SetPlaythroughStatusParams{ID: r.ID, Status: string(r.Playthrough.Status)})
+		return r.q.SetPlaythroughStatus(ctx, db.SetPlaythroughStatusParams{ID: record.ID, Status: string(record.Playthrough.Status)})
 	}
-	return fmt.Errorf("a %s has no state", r.Kind)
+	return fmt.Errorf("a %s has no state", record.Kind)
 }
