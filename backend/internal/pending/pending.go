@@ -41,6 +41,7 @@ const (
 const (
 	operationDeletion = "deletion"
 	operationReversal = "reversal"
+	operationMerge    = "merge"
 )
 
 // arguments tell what an action is about.
@@ -49,6 +50,8 @@ type arguments struct {
 	*diary.Target
 	// Undo is the update of the interaction to undo, when there is no Target.
 	Undo int64 `json:"undo,omitempty"`
+	// Merge tells the entries to merge, only in a merge.
+	Merge diary.MergeTarget `json:"merge,omitzero"`
 }
 
 // The states of an action.
@@ -72,6 +75,12 @@ var finishedReplies = map[string]map[string]string{
 		statusConsumed: "Isso já foi desfeito. Nada mais mudou.",
 		statusExpired:  "O prazo para desfazer isso expirou. Nada mudou.",
 	},
+	operationMerge: {
+		statusConsumed: "Essa fusão já foi feita. Nada mais mudou.",
+		statusCanceled: "Essa fusão já tinha sido cancelada. Nada mudou.",
+		statusExpired:  "O prazo para aprovar essa fusão expirou. Nada mudou.",
+		statusReplaced: "Essa fusão foi substituída, porque os registros mudaram. Nada mudou agora.",
+	},
 }
 
 // Actions prepares pending actions and runs those approved. Its methods work in
@@ -80,14 +89,14 @@ type Actions struct {
 	diary *diary.Diary
 	jobs  *river.Client[pgx.Tx]
 	clock clock.Clock
-	// How long the user has to approve a deletion and to undo an interaction.
-	deletionTTL, reversalTTL time.Duration
+	// How long the user has to approve an action and to undo an interaction.
+	approvalTTL, reversalTTL time.Duration
 }
 
-// New returns the Actions on d, which expire with jobs: deletions after
-// deletionTTL and reversals after reversalTTL.
-func New(d *diary.Diary, jobs *river.Client[pgx.Tx], c clock.Clock, deletionTTL, reversalTTL time.Duration) *Actions {
-	return &Actions{diary: d, jobs: jobs, clock: c, deletionTTL: deletionTTL, reversalTTL: reversalTTL}
+// New returns the Actions on d, which expire with jobs: those to approve after
+// approvalTTL and reversals after reversalTTL.
+func New(d *diary.Diary, jobs *river.Client[pgx.Tx], c clock.Clock, approvalTTL, reversalTTL time.Duration) *Actions {
+	return &Actions{diary: d, jobs: jobs, clock: c, approvalTTL: approvalTTL, reversalTTL: reversalTTL}
 }
 
 // DeletionData returns the data of a button that prepares the deletion of t.
@@ -109,7 +118,7 @@ func (a *Actions) Tap(ctx context.Context, tx pgx.Tx, in diary.Interaction, data
 	case parts[0] == buttonDelete && len(parts) == 4:
 		target := diary.Target{Kind: diary.RecordKind(parts[1]), GameID: number(parts[2]), ID: number(parts[3])}
 		if valid {
-			return a.prepareDeletion(ctx, tx, in, arguments{Target: &target}, "")
+			return a.prepare(ctx, tx, in, operationDeletion, arguments{Target: &target}, "")
 		}
 	case (parts[0] == buttonApprove || parts[0] == buttonCancel) && len(parts) == 2:
 		id := number(parts[1])
@@ -129,9 +138,7 @@ func stale() telegram.Message {
 	return telegram.Message{Text: "Esses botões não valem mais. Envie /jogos para começar de novo."}
 }
 
-func noRecord() telegram.Message {
-	return telegram.Message{Text: "Esse registro não existe mais. Nada foi excluído agora."}
-}
+const noRecord = "Esse registro não existe mais. Nada foi excluído agora."
 
 // button returns a row with the button that does action to the pending action
 // with the given ID.
@@ -173,51 +180,93 @@ func (a *Actions) store(ctx context.Context, tx pgx.Tx, in diary.Interaction, op
 	return id, nil
 }
 
-// prepareDeletion stores the deletion args tell as a pending action and asks to
-// approve it, after intro.
-func (a *Actions) prepareDeletion(ctx context.Context, tx pgx.Tx, in diary.Interaction, args arguments, intro string) (telegram.Message, error) {
+// proposal is what an action to approve does now.
+type proposal struct {
+	fingerprint string
+	// preview asks to approve it.
+	preview string
+	// run does it and returns what to tell the user.
+	run func() (string, error)
+}
+
+// approvals words what each operation to approve does on its own.
+var approvals = map[string]struct {
+	approve, canceled string
+	// changed comes before the preview of what replaces an action.
+	changed string
+}{
+	operationDeletion: {
+		approve:  "Aprovar exclusão",
+		canceled: "Exclusão cancelada. Nada foi excluído.",
+		changed:  "O registro mudou desde que mostrei a exclusão, então nada foi excluído. Confira de novo.\n\n",
+	},
+	operationMerge: {
+		approve:  "Aprovar fusão",
+		canceled: "Fusão cancelada. Nada mudou.",
+		changed:  "Os registros mudaram desde que mostrei a fusão, então nada foi fundido. Confira de novo.\n\n",
+	},
+}
+
+// propose returns what the action does now or the reply that refuses it.
+func (a *Actions) propose(ctx context.Context, tx pgx.Tx, in diary.Interaction, operation string, args arguments) (p proposal, refusal string, err error) {
+	if operation == operationMerge {
+		return a.proposeMerge(ctx, tx, in, args.Merge)
+	}
 	plan, err := a.plan(ctx, tx, in, args)
-	if errors.Is(err, diary.ErrNoRecord) {
-		return noRecord(), nil
+	// A reversal may have only states left to restore, which is not a deletion.
+	if errors.Is(err, diary.ErrNoRecord) || err == nil && len(plan.Records) == 0 {
+		return proposal{}, noRecord, nil
+	}
+	if errors.Is(err, diary.ErrOpenPlaythrough) {
+		return proposal{}, otherOpen, nil
 	}
 	if err != nil {
-		return telegram.Message{}, err
+		return proposal{}, "", err
 	}
 	fingerprint, err := plan.Fingerprint()
-	if err != nil {
-		return telegram.Message{}, err
+	return proposal{fingerprint: fingerprint, preview: wording.ToDelete(plan), run: func() (string, error) {
+		return wording.Deleted(plan), a.run(ctx, tx, in, plan)
+	}}, "", err
+}
+
+// prepare stores the operation args tell as a pending action and asks to approve
+// it, after intro.
+func (a *Actions) prepare(ctx context.Context, tx pgx.Tx, in diary.Interaction, operation string, args arguments, intro string) (telegram.Message, error) {
+	p, refusal, err := a.propose(ctx, tx, in, operation, args)
+	if err != nil || refusal != "" {
+		return telegram.Message{Text: refusal}, err
 	}
-	id, err := a.store(ctx, tx, in, operationDeletion, args, fingerprint, a.deletionTTL)
+	id, err := a.store(ctx, tx, in, operation, args, p.fingerprint, a.approvalTTL)
 	if err != nil {
 		return telegram.Message{}, err
 	}
 	return telegram.Message{
-		Text:    intro + wording.ToDelete(plan),
-		Buttons: [][]telegram.Button{button("Aprovar exclusão", buttonApprove, id), button("Cancelar", buttonCancel, id)},
+		Text:    intro + p.preview,
+		Buttons: [][]telegram.Button{button(approvals[operation].approve, buttonApprove, id), button("Cancelar", buttonCancel, id)},
 	}, nil
 }
 
-// open returns the arguments and the fingerprint of the action with the given ID
-// or, when it is no longer pending, the reply that refuses it. The action does not
-// change until the end of the transaction.
-func (a *Actions) open(ctx context.Context, tx pgx.Tx, in diary.Interaction, id int64, operation string) (args arguments, fingerprint, refusal string, err error) {
-	action, err := db.New(tx).LockPendingAction(ctx, db.LockPendingActionParams{ID: id, UserID: in.UserID})
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && action.Operation != operation {
-		return arguments{}, "", stale().Text, nil
+// open returns the action with the given ID and its arguments or, when it is no
+// longer pending or its operation is not one of those given, the reply that refuses
+// it. The action does not change until the end of the transaction.
+func (a *Actions) open(ctx context.Context, tx pgx.Tx, in diary.Interaction, id int64, operations ...string) (action db.PendingAction, args arguments, refusal string, err error) {
+	action, err = db.New(tx).LockPendingAction(ctx, db.LockPendingActionParams{ID: id, UserID: in.UserID})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !slices.Contains(operations, action.Operation) {
+		return action, args, stale().Text, nil
 	}
 	if err != nil {
-		return arguments{}, "", "", fmt.Errorf("load pending action: %w", err)
+		return action, args, "", fmt.Errorf("load pending action: %w", err)
 	}
 	if action.Status != statusPending {
-		return arguments{}, "", finishedReplies[operation][action.Status], nil
+		return action, args, finishedReplies[action.Operation][action.Status], nil
 	}
 	if !a.clock.Now().Before(action.ExpiresAt.Time) { // its job has not run yet
-		return arguments{}, "", finishedReplies[operation][statusExpired], nil
+		return action, args, finishedReplies[action.Operation][statusExpired], nil
 	}
 	if err := json.Unmarshal(action.Arguments, &args); err != nil {
-		return arguments{}, "", "", fmt.Errorf("read arguments: %w", err)
+		return action, args, "", fmt.Errorf("read arguments: %w", err)
 	}
-	return args, action.Fingerprint, "", nil
+	return action, args, "", nil
 }
 
 func finish(ctx context.Context, tx pgx.Tx, id int64, status string) error {
@@ -227,40 +276,34 @@ func finish(ctx context.Context, tx pgx.Tx, id int64, status string) error {
 	return nil
 }
 
-// decide approves or cancels the deletion with the given ID, if it still can be.
+// decide approves or cancels the action with the given ID, if it still can be.
 func (a *Actions) decide(ctx context.Context, tx pgx.Tx, in diary.Interaction, id int64, approved bool) (telegram.Message, error) {
-	args, approvedFingerprint, refusal, err := a.open(ctx, tx, in, id, operationDeletion)
+	action, args, refusal, err := a.open(ctx, tx, in, id, operationDeletion, operationMerge)
 	if err != nil || refusal != "" {
 		return telegram.Message{Text: refusal}, err
 	}
+	words := approvals[action.Operation]
 	if !approved {
-		return telegram.Message{Text: "Exclusão cancelada. Nada foi excluído."}, finish(ctx, tx, id, statusCanceled)
+		return telegram.Message{Text: words.canceled}, finish(ctx, tx, id, statusCanceled)
 	}
-	plan, err := a.plan(ctx, tx, in, args)
-	// A reversal may have only states left to restore, which is not a deletion.
-	if errors.Is(err, diary.ErrNoRecord) || err == nil && len(plan.Records) == 0 {
-		return noRecord(), finish(ctx, tx, id, statusReplaced)
-	}
-	if errors.Is(err, diary.ErrOpenPlaythrough) {
-		return otherOpen(), finish(ctx, tx, id, statusReplaced)
-	}
+	p, refusal, err := a.propose(ctx, tx, in, action.Operation, args)
 	if err != nil {
 		return telegram.Message{}, err
 	}
-	fingerprint, err := plan.Fingerprint()
-	if err != nil {
-		return telegram.Message{}, err
+	if refusal != "" {
+		return telegram.Message{Text: refusal}, finish(ctx, tx, id, statusReplaced)
 	}
-	if fingerprint != approvedFingerprint {
+	if p.fingerprint != action.Fingerprint {
 		if err := finish(ctx, tx, id, statusReplaced); err != nil {
 			return telegram.Message{}, err
 		}
-		return a.prepareDeletion(ctx, tx, in, args, "O registro mudou desde que mostrei a exclusão, então nada foi excluído. Confira de novo.\n\n")
+		return a.prepare(ctx, tx, in, action.Operation, args, words.changed)
 	}
-	if err := a.run(ctx, tx, in, plan); err != nil {
+	text, err := p.run()
+	if err != nil {
 		return telegram.Message{}, err
 	}
-	return telegram.Message{Text: wording.Deleted(plan)}, finish(ctx, tx, id, statusConsumed)
+	return telegram.Message{Text: text}, finish(ctx, tx, id, statusConsumed)
 }
 
 // run does what plan tells. It ends a registration in progress about the game
@@ -270,11 +313,16 @@ func (a *Actions) run(ctx context.Context, tx pgx.Tx, in diary.Interaction, plan
 		return err
 	}
 	if !slices.ContainsFunc(slices.Concat(plan.Records, plan.Restored), func(r diary.Record) bool {
-		return r.Kind == diary.RecordEntry || r.Kind == diary.RecordPlaythrough
+		return r.Kind == diary.RecordEntry || r.Kind == diary.RecordPlaythrough || r.Kind == diary.RecordManualGame
 	}) {
 		return nil
 	}
-	if err := db.New(tx).DeleteWorkflowSessionAboutGame(ctx, db.DeleteWorkflowSessionAboutGameParams{UserID: in.UserID, GameID: plan.Game.ID}); err != nil {
+	return endWorkflow(ctx, tx, in, plan.Game.ID)
+}
+
+// endWorkflow ends the workflow in progress if it is about the game.
+func endWorkflow(ctx context.Context, tx pgx.Tx, in diary.Interaction, gameID int64) error {
+	if err := db.New(tx).DeleteWorkflowSessionAboutGame(ctx, db.DeleteWorkflowSessionAboutGameParams{UserID: in.UserID, GameID: gameID}); err != nil {
 		return fmt.Errorf("end workflow about the game: %w", err)
 	}
 	return nil

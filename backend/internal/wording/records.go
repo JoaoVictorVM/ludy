@@ -55,6 +55,9 @@ func Record(r diary.Record) string {
 	case diary.RecordEntry:
 		return recordNames[r.Kind][0]
 	case diary.RecordManualGame:
+		if r.Title != "" {
+			return fmt.Sprintf("registro manual “%s”", r.Title)
+		}
 		return "registro manual do jogo"
 	case diary.RecordAccess:
 		return Access(r.Access.Access) + ", " + AccessStatus(r.Access)
@@ -97,13 +100,48 @@ func excerpt(text string) string {
 func ToDelete(d diary.Deletion) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Excluir %s, de %s?\n\nSerá removido, sem volta:", Record(d.Records[0]), GameName(d.Game))
-	for _, group := range byKind(d.Records) {
+	text.WriteString(listed(d.Records))
+	return text.String() + restored(d)
+}
+
+// listed counts and lists records by kind.
+func listed(records []diary.Record) string {
+	var text strings.Builder
+	for _, group := range byKind(records) {
 		text.WriteString("\n\n" + countOf(group))
 		for _, r := range group {
 			text.WriteString("\n- " + Record(r))
 		}
 	}
-	return text.String() + restored(d)
+	return text.String()
+}
+
+// ToMerge asks to approve m, telling everything it moves and what ceases to exist.
+func ToMerge(m diary.Merge) string {
+	into := GameName(m.Into)
+	text := fmt.Sprintf("Fundir o registro manual “%s” com %s?\n\nA entrada manual “%[1]s” deixa de existir, e tudo o que está nela passa para %[2]s. As jogatinas continuam separadas.",
+		m.Manual.Title, into)
+	if m.Canceled != 0 {
+		text += "\n\nAs duas entradas têm uma intenção de jogar ativa: fica a mais antiga, " + map[bool]string{
+			true: "a de " + into + ", e a do registro manual", false: "a do registro manual, e a de " + into,
+		}[m.CancelsManual()] + " é cancelada."
+	}
+	if len(m.Moved) == 0 {
+		return text + "\n\nEla não tem registros para mover."
+	}
+	return text + listed(m.Moved)
+}
+
+// Merged tells what m changed.
+func Merged(m diary.Merge) string {
+	text := fmt.Sprintf("Fundido com %s: a entrada manual “%s” deixou de existir.", GameName(m.Into), m.Manual.Title)
+	if len(m.Moved) > 0 {
+		text += " Movido: " + counts(m.Moved) + "."
+	}
+	if m.Canceled != 0 {
+		text += " A intenção de jogar mais nova foi cancelada."
+	}
+	return text
 }
 
 // restored tells what d takes back to an earlier state, if anything.

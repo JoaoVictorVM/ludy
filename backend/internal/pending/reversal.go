@@ -32,14 +32,12 @@ func (a *Actions) OfferReversal(ctx context.Context, tx pgx.Tx, in diary.Interac
 	return m, nil
 }
 
-func otherOpen() telegram.Message {
-	return telegram.Message{Text: "O jogo já tem outra jogatina aberta, e desfazer isso abriria mais uma. Encerre ou abandone essa antes. Nada mudou."}
-}
+const otherOpen = "O jogo já tem outra jogatina aberta, e desfazer isso abriria mais uma. Encerre ou abandone essa antes. Nada mudou."
 
 // undo run the reversal with the given ID, if it still can. When something
 // depends on what it removes, it prepares a deletion instead and stays available.
 func (a *Actions) undo(ctx context.Context, tx pgx.Tx, in diary.Interaction, id int64) (telegram.Message, error) {
-	args, _, refusal, err := a.open(ctx, tx, in, id, operationReversal)
+	_, args, refusal, err := a.open(ctx, tx, in, id, operationReversal)
 	if err != nil || refusal != "" {
 		return telegram.Message{Text: refusal}, err
 	}
@@ -48,13 +46,13 @@ func (a *Actions) undo(ctx context.Context, tx pgx.Tx, in diary.Interaction, id 
 		return telegram.Message{Text: "Não há mais nada para desfazer. Nada mudou."}, finish(ctx, tx, id, statusConsumed)
 	}
 	if errors.Is(err, diary.ErrOpenPlaythrough) {
-		return otherOpen(), nil // the button works again once that one is closed
+		return telegram.Message{Text: otherOpen}, nil // the button works again once that one is closed
 	}
 	if err != nil {
 		return telegram.Message{}, err
 	}
 	if plan.Dependents {
-		return a.prepareDeletion(ctx, tx, in, args, "Já há registros que dependem disso, então desfazer agora exclui também o que depende e precisa da sua aprovação.\n\n")
+		return a.prepare(ctx, tx, in, operationDeletion, args, "Já há registros que dependem disso, então desfazer agora exclui também o que depende e precisa da sua aprovação.\n\n")
 	}
 	if err := a.run(ctx, tx, in, plan); err != nil {
 		return telegram.Message{}, err
