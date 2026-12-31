@@ -47,6 +47,7 @@ func describeStatistics(s diary.Statistics) string {
 	line("- pausadas: %d", s.ByStatus[diary.StatusPaused])
 	line("- abandonadas: %d", s.ByStatus[diary.StatusAbandoned])
 	line("- encerradas: %d", s.ByStatus[diary.StatusFinished])
+	line("- jogos sem jogatina: %d", s.Games[diary.WithoutPlaythrough])
 
 	completed := 0
 	for _, y := range s.Completed {

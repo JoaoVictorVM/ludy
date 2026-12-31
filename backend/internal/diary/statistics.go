@@ -10,11 +10,11 @@ import (
 	"github.com/JoaoVictorVM/ludy/backend/internal/storage/db"
 )
 
-// Statistics are the numbers of the whole diary, with how many items lack the
-// data behind each.
+// Statistics are the numbers of the whole diary. The playthroughs that a number
+// leaves out lack the data behind it.
 type Statistics struct {
 	// Games counts those of the library that pass each of Everything,
-	// InCollection, Wished, ToPlay and WithoutAccess.
+	// InCollection, Wished, ToPlay, WithoutAccess and WithoutPlaythrough.
 	Games        map[Filter]int
 	Playthroughs int
 	ByStatus     map[Status]int
@@ -50,7 +50,7 @@ func (s *PlaytimeSum) add(d time.Duration) {
 // Statistics returns the numbers of the user's diary.
 func (d *Diary) Statistics(ctx context.Context, tx pgx.Tx, in Interaction) (Statistics, error) {
 	s := Statistics{Games: map[Filter]int{}, ByStatus: map[Status]int{}}
-	for _, f := range []Filter{Everything, InCollection, Wished, ToPlay, WithoutAccess} {
+	for _, f := range []Filter{Everything, InCollection, Wished, ToPlay, WithoutAccess, WithoutPlaythrough} {
 		games, err := d.Games(ctx, tx, in, f, "")
 		if err != nil {
 			return Statistics{}, err

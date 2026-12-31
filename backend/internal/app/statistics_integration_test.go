@@ -34,6 +34,7 @@ func TestStatisticsTellWhatIsKnownAndWhatIsMissing(t *testing.T) {
 	do("Doom", "Joguei", "2h30", "Hoje")
 	do("Doom", "Dar nota", "7,5")
 	do("Manual", "Concluí", "31/12/2025")
+	do("Manual", "Concluí", "Hoje") // again, but it counts in the first year
 	do("Outro", "Comecei", "Não sei")
 	do("Outro", "Abandonei", "Salvar assim")
 	do("Outro", "Concluí", "Não sei")
@@ -53,6 +54,7 @@ Jogatinas: 5
 - pausadas: 1
 - abandonadas: 1
 - encerradas: 1
+- jogos sem jogatina: 1
 
 Jogatinas com marco de conclusão: 3
 - em 2026: 1
