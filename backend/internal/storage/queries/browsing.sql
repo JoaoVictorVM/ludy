@@ -10,6 +10,7 @@ WHERE l.user_id = @user_id AND CASE @filter::text
     WHEN 'not_started' THEN EXISTS (
         SELECT FROM game_accesses a WHERE a.library_entry_id = l.id AND a.type = 'owned' AND a.status = 'active')
         AND NOT EXISTS (SELECT FROM playthroughs p WHERE p.library_entry_id = l.id)
+    WHEN 'no_access' THEN NOT EXISTS (SELECT FROM game_accesses a WHERE a.library_entry_id = l.id)
     WHEN 'wishes' THEN EXISTS (
         SELECT FROM purchase_wishes w WHERE w.library_entry_id = l.id AND w.status = 'active')
     WHEN 'play_later' THEN EXISTS (
