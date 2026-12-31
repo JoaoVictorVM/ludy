@@ -31,6 +31,10 @@ const (
 	// NotStarted is owning the game without ever having played it.
 	NotStarted Filter = "not_started"
 	OfGenre    Filter = "genre"
+	// WithoutAccess is having no access registered, not even an ended one.
+	WithoutAccess Filter = "no_access"
+	// WithoutPlaythrough is never having played the game, owned or not.
+	WithoutPlaythrough Filter = "no_playthrough"
 )
 
 // ErrNotInLibrary means that the game is not in the user's library.

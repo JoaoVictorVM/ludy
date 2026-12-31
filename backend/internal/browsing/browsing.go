@@ -3,7 +3,7 @@
 // intentions can be ended, a manual game linked to the catalog and any record
 // chosen to be deleted. Each button carries all that it needs, so nothing is stored
 // and buttons never expire, but for those next to the button that undoes what one of
-// them saved.
+// them saved. It is also /estatisticas, the numbers of the whole diary.
 package browsing
 
 import (
@@ -98,8 +98,8 @@ func genreKey(genre string) string {
 	return strings.ToValidUTF8(genre[:min(len(genre), maxGenreKey)], "")
 }
 
-// Browser runs /jogos. Its methods work in the caller's transaction and return the
-// reply to the user.
+// Browser runs /jogos and /estatisticas. Its methods work in the caller's
+// transaction and return the reply to the user.
 type Browser struct {
 	diary *diary.Diary
 }
@@ -218,10 +218,7 @@ func (b *Browser) games(ctx context.Context, tx pgx.Tx, in diary.Interaction, l 
 	l.page, first, pages = turnTo(l.page, len(games))
 
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s: %d jogo", title, len(games))
-	if len(games) > 1 {
-		text.WriteString("s")
-	}
+	fmt.Fprintf(&text, "%s: %s", title, counted(len(games), "jogo"))
 	if pages > 1 {
 		fmt.Fprintf(&text, ", página %d de %d", l.page, pages)
 	}

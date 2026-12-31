@@ -110,7 +110,7 @@ func TestAuthorizedAccountReceivesCommandListOnHelp(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("sent %d messages, want 1: %+v", len(sent), sent)
 	}
-	for _, command := range []string{"/start", "/registrar", "/jogos", "/ajuda"} {
+	for _, command := range []string{"/start", "/registrar", "/jogos", "/estatisticas", "/ajuda"} {
 		if !strings.Contains(sent[0].Text, command) {
 			t.Errorf("help %q does not list %s", sent[0].Text, command)
 		}
